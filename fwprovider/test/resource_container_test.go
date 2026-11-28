@@ -5132,8 +5132,8 @@ func TestAccResourceContainerMemoryUpdateWithoutReboot(t *testing.T) {
 	})
 }
 
-// assertContainerRunningMemory requires the running container's memory and swap limits, as PVE reports them in
-// status/current, to match the configured values in MiB.
+// assertContainerRunningMemory requires the container to be running and maxmem / maxswap from status/current to match
+// the given values in MiB. PVE derives both from the active config, which it updates only after the live apply succeeds.
 func assertContainerRunningMemory(te *Environment, containerID, dedicatedMiB, swapMiB int) resource.TestCheckFunc {
 	return func(*terraform.State) error {
 		var resBody struct {
