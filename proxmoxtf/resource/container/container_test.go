@@ -431,7 +431,12 @@ func TestMountPointResizes(t *testing.T) {
 	got := mountPointResizes(old, grown, nil)
 	require.Len(t, got, 1)
 	assert.Equal(t, "mp0", got[0].Disk)
-	assert.Equal(t, "2G", got[0].Size)
+	assert.Equal(t, "2147483648", got[0].Size)
+
+	// A spelling `pct resize` rejects is sent as a byte count.
+	got = mountPointResizes([]any{mp("local-lvm", "1G")}, []any{mp("local-lvm", "1500mb")}, nil)
+	require.Len(t, got, 1)
+	assert.Equal(t, "1572864000", got[0].Size)
 
 	// Once the volume exists, d.Get reports the allocated ID for an unchanged allocation request ("local"), so the
 	// configured volume decides: mp0 is still resized, and mp1 stays skipped.

@@ -2640,9 +2640,20 @@ func mountPointResizes(oldList, newList []any, configVolumes []string) []*contai
 		oldSize, _ := oldMP[mkMountPointSize].(string)
 		newSize, _ := newMP[mkMountPointSize].(string)
 
-		if !mountPointIsVolumeID(newVolume) && mountPointSizeGrows(oldSize, newSize) {
-			resizes = append(resizes, &containers.ResizeRequestBody{Disk: fmt.Sprintf("mp%d", i), Size: newSize})
+		if mountPointIsVolumeID(newVolume) || !mountPointSizeGrows(oldSize, newSize) {
+			continue
 		}
+
+		// `pct resize` rejects spellings the schema accepts ("2GB", "2g"), a byte count is always valid and exact
+		newBytes, err := types.ParseDiskSize(newSize)
+		if err != nil {
+			continue
+		}
+
+		resizes = append(resizes, &containers.ResizeRequestBody{
+			Disk: fmt.Sprintf("mp%d", i),
+			Size: strconv.FormatInt(int64(newBytes), 10),
+		})
 	}
 
 	return resizes
