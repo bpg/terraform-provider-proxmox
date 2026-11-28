@@ -1656,6 +1656,100 @@ func TestAccResourceContainerMountPointRunning(t *testing.T) {
 	})
 }
 
+// TestAccResourceContainerMountPointPendingUpdate checks that a mount point keeps its volume while a change to it is
+// still pending: PVE returns a pending mount point exactly as it was sent, until the container starts again.
+func TestAccResourceContainerMountPointPendingUpdate(t *testing.T) {
+	te := InitEnvironment(t)
+	accTestContainerID := 100000 + rand.Intn(99999)
+	imageFileName := fmt.Sprintf("%d-alpine-3.22-default_20250617_amd64.tar.xz", time.Now().UnixMicro())
+
+	testAccDownloadContainerTemplate(t, te, imageFileName)
+
+	te.AddTemplateVars(map[string]interface{}{
+		"ImageFileName":   imageFileName,
+		"TestContainerID": accTestContainerID,
+	})
+
+	config := func(backup bool) string {
+		return te.RenderConfig(fmt.Sprintf(`
+				resource "proxmox_virtual_environment_container" "test_container" {
+				    node_name = "{{.NodeName}}"
+					vm_id = {{ .TestContainerID }}
+				    disk {
+						datastore_id = "{{.ContainerDatastoreID}}"
+						size         = 4
+					}
+				    mount_point {
+						volume = "{{.ContainerDatastoreID}}"
+						size   = "1G"
+						path   = "/mnt/data"
+						backup = %t
+				    }
+				    initialization {
+				  		hostname = "test"
+						ip_config {
+						  	ipv4 {
+								address = "dhcp"
+						  	}
+						}
+				    }
+				    network_interface {
+				  	    name = "vmbr0"
+				    }
+				    operating_system {
+						template_file_id = "local:vztmpl/{{.ImageFileName}}"
+						type             = "alpine"
+				    }
+				}`, backup))
+	}
+
+	var volume string
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: config(false),
+				Check: func(s *terraform.State) error {
+					volume = s.RootModule().Resources[accTestContainerName].Primary.Attributes["mount_point.0.volume"]
+					require.NotEmpty(te.t, volume)
+
+					return nil
+				},
+			},
+			{
+				// the change the provider sends on update, left pending as the container is not rebooted
+				PreConfig: func() {
+					size := "1G"
+
+					err := te.NodeClient().Container(accTestContainerID).UpdateContainer(t.Context(), &containers.UpdateRequestBody{
+						MountPoints: containers.CustomMountPoints{
+							"mp0": &containers.CustomMountPoint{
+								Backup:     proxmoxtypes.CustomBool(true).Pointer(),
+								DiskSize:   &size,
+								MountPoint: "/mnt/data",
+								Volume:     volume,
+							},
+						},
+					})
+					require.NoError(te.t, err)
+				},
+				Config: config(true),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				Check: func(s *terraform.State) error {
+					attrs := s.RootModule().Resources[accTestContainerName].Primary.Attributes
+					require.Equal(te.t, volume, attrs["mount_point.0.volume"])
+					require.Equal(te.t, "true", attrs["mount_point.0.backup"])
+
+					return nil
+				},
+			},
+		},
+	})
+}
+
 func TestAccResourceContainerMountPointVolumeRepoint(t *testing.T) {
 	te := InitEnvironment(t)
 	imageFileName := fmt.Sprintf("%d-alpine-3.22-default_20250617_amd64.tar.xz", time.Now().UnixMicro())
@@ -5058,7 +5152,117 @@ func TestAccResourceContainerDestroyPurgesHAResource(t *testing.T) {
 	})
 }
 
-// Growing a mount point resizes its volume in place instead of recreating the container (#2995).
+// TestAccResourceContainerMemoryUpdateWithoutReboot covers memory changes on a running container. PVE applies dedicated
+// memory and swap to a running container live, so an update must change the running limits without a reboot.
+func TestAccResourceContainerMemoryUpdateWithoutReboot(t *testing.T) {
+	te := InitEnvironment(t)
+	imageFileName := fmt.Sprintf("%d-alpine-3.22-default_20250617_amd64.tar.xz", time.Now().UnixMicro())
+	testAccDownloadContainerTemplate(t, te, imageFileName)
+
+	accTestContainerID := 100000 + rand.Intn(99999)
+
+	te.AddTemplateVars(map[string]any{
+		"ImageFileName":   imageFileName,
+		"TestContainerID": accTestContainerID,
+		"TimeoutDelete":   300,
+	})
+
+	containerConfig := func(dedicated, swap int) string {
+		return te.RenderConfig(fmt.Sprintf(`
+			resource "proxmox_virtual_environment_container" "test_container" {
+				node_name      = "{{.NodeName}}"
+				vm_id          = {{.TestContainerID}}
+				timeout_delete = {{ .TimeoutDelete }}
+				unprivileged   = true
+				started        = true
+				disk {
+					datastore_id = "{{.ContainerDatastoreID}}"
+					size         = 4
+				}
+				memory {
+					dedicated = %d
+					swap      = %d
+				}
+				initialization {
+					hostname = "test-memory-update"
+					ip_config {
+						ipv4 {
+							address = "dhcp"
+						}
+					}
+				}
+				network_interface {
+					name = "vmbr0"
+				}
+				operating_system {
+					template_file_id = "local:vztmpl/{{.ImageFileName}}"
+					type             = "alpine"
+				}
+			}`, dedicated, swap))
+	}
+
+	step := func(dedicated, swap int) resource.TestStep {
+		return resource.TestStep{
+			Config: containerConfig(dedicated, swap),
+			Check: resource.ComposeTestCheckFunc(
+				ResourceAttributes(accTestContainerName, map[string]string{
+					"memory.0.dedicated": strconv.Itoa(dedicated),
+					"memory.0.swap":      strconv.Itoa(swap),
+				}),
+				assertContainerRunningMemory(te, accTestContainerID, dedicated, swap),
+				assertContainerStartedWithoutReboot(te, accTestContainerID),
+			),
+		}
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		Steps: []resource.TestStep{
+			step(512, 512),
+			step(768, 512), // dedicated only
+			step(768, 256), // swap only
+			step(640, 384), // both
+		},
+	})
+}
+
+// assertContainerRunningMemory requires the container to be running and maxmem / maxswap from status/current to match
+// the given values in MiB. PVE derives both from the active config, which it updates only after the live apply succeeds.
+func assertContainerRunningMemory(te *Environment, containerID, dedicatedMiB, swapMiB int) resource.TestCheckFunc {
+	return func(*terraform.State) error {
+		var resBody struct {
+			Data struct {
+				Status  string `json:"status"`
+				MaxMem  int64  `json:"maxmem"`
+				MaxSwap int64  `json:"maxswap"`
+			} `json:"data"`
+		}
+
+		nodeClient := te.NodeClient()
+		path := nodeClient.ExpandPath(fmt.Sprintf("lxc/%d/status/current", containerID))
+
+		if err := nodeClient.DoRequest(context.Background(), http.MethodGet, path, nil, &resBody); err != nil {
+			return fmt.Errorf("reading status of container %d: %w", containerID, err)
+		}
+
+		if resBody.Data.Status != "running" {
+			return fmt.Errorf("expected container %d to be running, got %q", containerID, resBody.Data.Status)
+		}
+
+		if want := int64(dedicatedMiB) * 1024 * 1024; resBody.Data.MaxMem != want {
+			return fmt.Errorf("expected running container %d maxmem %d, got %d", containerID, want, resBody.Data.MaxMem)
+		}
+
+		if want := int64(swapMiB) * 1024 * 1024; resBody.Data.MaxSwap != want {
+			return fmt.Errorf("expected running container %d maxswap %d, got %d", containerID, want, resBody.Data.MaxSwap)
+		}
+
+		return nil
+	}
+}
+
+// TestAccResourceContainerMountPointResize covers growing a mount point: the volume is resized in place, whatever the
+// spelling of the size, and a smaller size still recreates the container.
 func TestAccResourceContainerMountPointResize(t *testing.T) {
 	te := InitEnvironment(t)
 	imageFileName := fmt.Sprintf("%d-alpine-3.22-default_20250617_amd64.tar.xz", time.Now().UnixMicro())
@@ -5066,13 +5270,24 @@ func TestAccResourceContainerMountPointResize(t *testing.T) {
 
 	accTestContainerID := 100000 + rand.Intn(99999)
 
-	te.AddTemplateVars(map[string]interface{}{
+	te.AddTemplateVars(map[string]any{
 		"ImageFileName":   imageFileName,
 		"TestContainerID": accTestContainerID,
 		"TimeoutDelete":   300,
 	})
 
-	config := func(size string) string {
+	config := func(sizes ...string) string {
+		var mountPoints strings.Builder
+
+		for i, size := range sizes {
+			fmt.Fprintf(&mountPoints, `
+			mount_point {
+				volume = "{{.ContainerDatastoreID}}"
+				size   = %q
+				path   = "mnt/data%d"
+			}`, size, i)
+		}
+
 		return te.RenderConfig(`
 		resource "proxmox_virtual_environment_container" "test_container" {
 			node_name      = "{{.NodeName}}"
@@ -5085,12 +5300,7 @@ func TestAccResourceContainerMountPointResize(t *testing.T) {
 			disk {
 				datastore_id = "{{.ContainerDatastoreID}}"
 				size         = 4
-			}
-			mount_point {
-				volume = "{{.ContainerDatastoreID}}"
-				size   = "`+size+`"
-				path   = "mnt/data"
-			}
+			}` + mountPoints.String() + `
 			network_interface {
 				name = "vmbr0"
 			}
@@ -5098,33 +5308,70 @@ func TestAccResourceContainerMountPointResize(t *testing.T) {
 				template_file_id = "local:vztmpl/{{.ImageFileName}}"
 				type             = "alpine"
 			}
-		}`, WithRootPAMAuth())
+		}`)
+	}
+
+	var volumes []string
+
+	// checkVolumes requires PVE to report the given sizes on the volumes the container was created with.
+	checkVolumes := func(sizes ...string) resource.TestCheckFunc {
+		return func(_ *terraform.State) error {
+			ctInfo, err := te.NodeClient().Container(accTestContainerID).GetContainer(t.Context())
+			require.NoError(t, err, "failed to get container")
+			require.Len(t, ctInfo.MountPoints, len(sizes))
+
+			created := volumes == nil
+
+			for i, size := range sizes {
+				mp := ctInfo.MountPoints[fmt.Sprintf("mp%d", i)]
+				require.NotNil(t, mp, "mp%d is missing", i)
+				require.NotNil(t, mp.DiskSize, "mp%d has no size", i)
+				require.Equal(t, size, *mp.DiskSize, "mp%d has a different size", i)
+
+				if created {
+					volumes = append(volumes, mp.Volume)
+				}
+
+				require.Equal(t, volumes[i], mp.Volume, "mp%d is another volume", i)
+			}
+
+			return nil
+		}
+	}
+
+	planAction := func(action plancheck.ResourceActionType) resource.ConfigPlanChecks {
+		return resource.ConfigPlanChecks{
+			PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(accTestContainerName, action)},
+		}
 	}
 
 	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: te.AccProviders,
 		Steps: []resource.TestStep{
 			{
-				Config: config("1G"),
-				Check:  ResourceAttributes(accTestContainerName, map[string]string{"mount_point.0.size": "1G"}),
+				Config: config("1G", "1G"),
+				Check:  checkVolumes("1G", "1G"),
 			},
 			{
-				Config: config("2G"),
-				ConfigPlanChecks: resource.ConfigPlanChecks{
-					PreApply: []plancheck.PlanCheck{
-						plancheck.ExpectResourceAction(accTestContainerName, plancheck.ResourceActionUpdate),
-					},
-				},
-				Check: ResourceAttributes(accTestContainerName, map[string]string{"mount_point.0.size": "2G"}),
+				Config:           config("1G", "2G"),
+				ConfigPlanChecks: planAction(plancheck.ResourceActionUpdate),
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes(accTestContainerName, map[string]string{
+						"mount_point.0.size": "1G",
+						"mount_point.1.size": "2G",
+					}),
+					checkVolumes("1G", "2G"),
+				),
+			},
+			{
+				Config:           config("1536mb", "3GB"),
+				ConfigPlanChecks: planAction(plancheck.ResourceActionUpdate),
+				Check:            checkVolumes("1536M", "3G"),
 			},
 			{
 				// shrinking is not possible in place
-				Config: config("1G"),
-				ConfigPlanChecks: resource.ConfigPlanChecks{
-					PreApply: []plancheck.PlanCheck{
-						plancheck.ExpectResourceAction(accTestContainerName, plancheck.ResourceActionDestroyBeforeCreate),
-					},
-				},
+				Config:           config("1G", "3G"),
+				ConfigPlanChecks: planAction(plancheck.ResourceActionDestroyBeforeCreate),
 			},
 		},
 	})
