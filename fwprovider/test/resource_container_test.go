@@ -5260,3 +5260,119 @@ func assertContainerRunningMemory(te *Environment, containerID, dedicatedMiB, sw
 		return nil
 	}
 }
+
+// TestAccResourceContainerMountPointResize covers growing a mount point: the volume is resized in place, whatever the
+// spelling of the size, and a smaller size still recreates the container.
+func TestAccResourceContainerMountPointResize(t *testing.T) {
+	te := InitEnvironment(t)
+	imageFileName := fmt.Sprintf("%d-alpine-3.22-default_20250617_amd64.tar.xz", time.Now().UnixMicro())
+	testAccDownloadContainerTemplate(t, te, imageFileName)
+
+	accTestContainerID := 100000 + rand.Intn(99999)
+
+	te.AddTemplateVars(map[string]any{
+		"ImageFileName":   imageFileName,
+		"TestContainerID": accTestContainerID,
+		"TimeoutDelete":   300,
+	})
+
+	config := func(sizes ...string) string {
+		var mountPoints strings.Builder
+
+		for i, size := range sizes {
+			fmt.Fprintf(&mountPoints, `
+			mount_point {
+				volume = "{{.ContainerDatastoreID}}"
+				size   = %q
+				path   = "mnt/data%d"
+			}`, size, i)
+		}
+
+		return te.RenderConfig(`
+		resource "proxmox_virtual_environment_container" "test_container" {
+			node_name      = "{{.NodeName}}"
+			vm_id          = {{.TestContainerID}}
+			timeout_delete = {{.TimeoutDelete}}
+			unprivileged   = true
+			initialization {
+				hostname = "mp-resize"
+			}
+			disk {
+				datastore_id = "{{.ContainerDatastoreID}}"
+				size         = 4
+			}` + mountPoints.String() + `
+			network_interface {
+				name = "vmbr0"
+			}
+			operating_system {
+				template_file_id = "local:vztmpl/{{.ImageFileName}}"
+				type             = "alpine"
+			}
+		}`)
+	}
+
+	var volumes []string
+
+	// checkVolumes requires PVE to report the given sizes on the volumes the container was created with.
+	checkVolumes := func(sizes ...string) resource.TestCheckFunc {
+		return func(_ *terraform.State) error {
+			ctInfo, err := te.NodeClient().Container(accTestContainerID).GetContainer(t.Context())
+			require.NoError(t, err, "failed to get container")
+			require.Len(t, ctInfo.MountPoints, len(sizes))
+
+			created := volumes == nil
+
+			for i, size := range sizes {
+				mp := ctInfo.MountPoints[fmt.Sprintf("mp%d", i)]
+				require.NotNil(t, mp, "mp%d is missing", i)
+				require.NotNil(t, mp.DiskSize, "mp%d has no size", i)
+				require.Equal(t, size, *mp.DiskSize, "mp%d has a different size", i)
+
+				if created {
+					volumes = append(volumes, mp.Volume)
+				}
+
+				require.Equal(t, volumes[i], mp.Volume, "mp%d is another volume", i)
+			}
+
+			return nil
+		}
+	}
+
+	planAction := func(action plancheck.ResourceActionType) resource.ConfigPlanChecks {
+		return resource.ConfigPlanChecks{
+			PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(accTestContainerName, action)},
+		}
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: config("1G", "1G"),
+				Check:  checkVolumes("1G", "1G"),
+			},
+			{
+				Config:           config("1G", "2G"),
+				ConfigPlanChecks: planAction(plancheck.ResourceActionUpdate),
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes(accTestContainerName, map[string]string{
+						"mount_point.0.size": "1G",
+						"mount_point.1.size": "2G",
+					}),
+					checkVolumes("1G", "2G"),
+				),
+			},
+			{
+				Config:           config("1536mb", "3GB"),
+				ConfigPlanChecks: planAction(plancheck.ResourceActionUpdate),
+				Check:            checkVolumes("1536M", "3G"),
+			},
+			{
+				// shrinking is not possible in place
+				Config:           config("1G", "3G"),
+				ConfigPlanChecks: planAction(plancheck.ResourceActionDestroyBeforeCreate),
+			},
+		},
+	})
+}
