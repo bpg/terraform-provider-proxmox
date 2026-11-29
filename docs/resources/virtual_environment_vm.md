@@ -256,9 +256,13 @@ output "ubuntu_vm_public_key" {
         - `unsafe` - Write directly to the disk bypassing the host cache.
     - `datastore_id` - (Optional) The identifier for the datastore to create
         the disk in (defaults to `local-lvm`). Changing it moves the disk to the
-        new datastore. A running VM keeps running while the disk is moved,
-        unless other options of the same disk change in the same apply, in
-        which case the VM is shut down for the move.
+        new datastore. A running VM keeps running while the disk is moved. The
+        VM is shut down for the move, and started again, when other options of
+        the same disk change in the same apply, when the disk has a pending
+        change that waits for a reboot, or when Proxmox VE refuses to move the
+        disk of a running VM (a disk with `aio = "io_uring"`, the default, to an
+        LVM or CIFS datastore). With `reboot_after_update = false` the apply
+        fails in these cases instead.
     - `path_in_datastore` - (Optional) The in-datastore path to the disk image.
         ***Experimental.*** Use to attach another VM's disks,
         or (as root only) host's filesystem paths (`datastore_id` empty string).
@@ -313,7 +317,8 @@ output "ubuntu_vm_public_key" {
     to `ovmf`). See [Example: UEFI boot](#example-uefi-boot).
     - `datastore_id` (Optional) The identifier for the datastore to create
         the disk in (defaults to `local-lvm`). Changing it moves the disk to the
-        new datastore without stopping a running VM.
+        new datastore. A running VM keeps running, unless another change in the
+        same apply needs a shutdown.
     - `file_format` (Optional) The file format (defaults to `raw`).
     - `type` (Optional) Size and type of the OVMF EFI disk. `4m` is newer and
         recommended, and required for Secure Boot. For backwards compatibility

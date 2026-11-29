@@ -196,6 +196,20 @@ type GetQEMUNetworkInterfacesResponseResultStatistics struct {
 	TXPackets int `json:"tx-packets"`
 }
 
+// PendingConfigResponseBody contains the body from a virtual machine pending configuration response.
+type PendingConfigResponseBody struct {
+	Data []PendingConfigItem `json:"data,omitempty"`
+}
+
+// PendingConfigItem is one configuration key with its current value and its pending change, if any.
+// Value and Pending are a string or a number, depending on the key.
+type PendingConfigItem struct {
+	Key     string `json:"key"`
+	Value   any    `json:"value,omitempty"`
+	Pending any    `json:"pending,omitempty"`
+	Delete  *int   `json:"delete,omitempty"`
+}
+
 // GetResponseBody contains the body from a virtual machine get response.
 type GetResponseBody struct {
 	Data *GetResponseData `json:"data,omitempty"`

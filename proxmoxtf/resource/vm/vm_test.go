@@ -756,3 +756,19 @@ func TestVMDiskMoveRequiresShutdown(t *testing.T) {
 		})
 	}
 }
+
+func TestVMHasPendingChange(t *testing.T) {
+	t.Parallel()
+
+	one := 1
+	pending := []vms.PendingConfigItem{
+		{Key: "scsi0", Value: "local-lvm:vm-100-disk-0", Pending: "local-lvm:vm-100-disk-0,cache=writeback"},
+		{Key: "scsi1", Value: "local-lvm:vm-100-disk-1"},
+		{Key: "scsi2", Value: "local-lvm:vm-100-disk-2", Delete: &one},
+	}
+
+	require.True(t, vmHasPendingChange(pending, "scsi0"))
+	require.False(t, vmHasPendingChange(pending, "scsi1"))
+	require.True(t, vmHasPendingChange(pending, "scsi2"))
+	require.False(t, vmHasPendingChange(pending, "efidisk0"))
+}
