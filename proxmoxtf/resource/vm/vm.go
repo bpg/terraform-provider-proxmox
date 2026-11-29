@@ -2081,12 +2081,12 @@ func (t *vmPowerTracker) EnsureStopped(ctx context.Context, vmAPI *vms.Client, d
 		return nil
 	}
 
-	agentEnabled, diags := isAgentEnabled(ctx, vmAPI)
+	gracefulShutdown, diags := canGracefullyShutdown(ctx, vmAPI)
 	if diags.HasError() {
 		return diags
 	}
 
-	if agentEnabled {
+	if gracefulShutdown {
 		diags = append(diags, vmShutdown(ctx, vmAPI, d)...)
 		if diags.HasError() {
 			return diags
@@ -4311,17 +4311,35 @@ func isHotpluggable(d *schema.ResourceData, feature string) bool {
 	return hotplugContains(hotplug.(string), feature)
 }
 
+func isAgentConfigEnabled(vmConfig *vms.GetResponseData) bool {
+	return vmConfig != nil && vmConfig.Agent != nil && vmConfig.Agent.Enabled != nil && bool(*vmConfig.Agent.Enabled)
+}
+
 func isAgentEnabled(ctx context.Context, vmAPI *vms.Client) (bool, diag.Diagnostics) {
 	vmConfig, err := vmAPI.GetVM(ctx)
 	if err != nil {
 		return false, diag.FromErr(err)
 	}
 
-	if vmConfig.Agent != nil && vmConfig.Agent.Enabled != nil {
-		return bool(*vmConfig.Agent.Enabled), nil
+	return isAgentConfigEnabled(vmConfig), nil
+}
+
+func shouldShutdownVM(vmConfig *vms.GetResponseData) bool {
+	if isAgentConfigEnabled(vmConfig) {
+		return true
 	}
 
-	return false, nil
+	// Proxmox VE enables ACPI by default when the acpi field is unset.
+	return vmConfig != nil && (vmConfig.ACPI == nil || bool(*vmConfig.ACPI))
+}
+
+func canGracefullyShutdown(ctx context.Context, vmAPI *vms.Client) (bool, diag.Diagnostics) {
+	vmConfig, err := vmAPI.GetVM(ctx)
+	if err != nil {
+		return false, diag.FromErr(err)
+	}
+
+	return shouldShutdownVM(vmConfig), nil
 }
 
 func vmRead(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnostics {
