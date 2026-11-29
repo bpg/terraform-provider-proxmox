@@ -197,6 +197,18 @@ func (c *Client) GetVM(ctx context.Context) (*GetResponseData, error) {
 	return resBody.Data, nil
 }
 
+// GetVMPendingConfig retrieves the virtual machine configuration with its current and pending values.
+func (c *Client) GetVMPendingConfig(ctx context.Context) ([]PendingConfigItem, error) {
+	resBody := &PendingConfigResponseBody{}
+
+	err := c.DoRequest(ctx, http.MethodGet, c.ExpandPath("pending"), nil, resBody)
+	if err != nil {
+		return nil, fmt.Errorf("error retrieving pending configuration of VM %d: %w", c.VMID, err)
+	}
+
+	return resBody.Data, nil
+}
+
 // GetVMNetworkInterfacesFromAgent retrieves the network interfaces reported by the QEMU agent.
 func (c *Client) GetVMNetworkInterfacesFromAgent(ctx context.Context) (*GetQEMUNetworkInterfacesResponseData, error) {
 	resBody := &GetQEMUNetworkInterfacesResponseBody{}

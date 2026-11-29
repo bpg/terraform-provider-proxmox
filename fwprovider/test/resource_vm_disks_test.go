@@ -13,6 +13,7 @@ package test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand"
 	"net/http"
@@ -3248,6 +3249,388 @@ func TestAccResourceVMEFIDiskStorageMigration(t *testing.T) {
 			},
 		},
 	})
+}
+
+// TestAccResourceVMDiskMoveOnline verifies that changing datastore_id of a running VM's disks and EFI disk moves them
+// without a reboot, and that a move combined with a non-hotpluggable option change still takes the offline path.
+//
+// The disks are blank, so the test needs no SSH access: a running QEMU process is all the live move requires.
+func TestAccResourceVMDiskMoveOnline(t *testing.T) {
+	te := InitEnvironment(t)
+	if te.ZfsDatastoreID == "" {
+		t.Skip("skipping: PROXMOX_VE_ACC_ZFS_DATASTORE_ID is not set")
+	}
+
+	const (
+		resourceName      = "proxmox_virtual_environment_vm.test_disk_move_online"
+		sourceDatastoreID = "local-lvm"
+	)
+
+	targetDatastoreID := te.ZfsDatastoreID
+
+	config := func(datastoreID, cache string, dataDiskSize int, rebootAfterUpdate bool) string {
+		return te.RenderConfig(fmt.Sprintf(`
+		resource "proxmox_virtual_environment_vm" "test_disk_move_online" {
+			node_name           = "{{.NodeName}}"
+			started             = true
+			stop_on_destroy     = true
+			reboot_after_update = %[1]t
+			name                = "test-disk-move-online"
+			tags                = ["tfacc", "disk-move-online"]
+			bios                = "ovmf"
+
+			efi_disk {
+				datastore_id = "%[2]s"
+				type         = "4m"
+			}
+			disk {
+				datastore_id = "%[2]s"
+				interface    = "scsi0"
+				size         = 8
+				cache        = "%[3]s"
+			}
+			disk {
+				datastore_id = "%[2]s"
+				interface    = "scsi1"
+				size         = %[4]d
+				aio          = "io_uring"
+			}
+		}`, rebootAfterUpdate, datastoreID, cache, dataDiskSize))
+	}
+
+	uptime := &vmUptimeTracker{t: t, te: te, resourceName: resourceName}
+
+	checkVolumes := func(datastoreID string, dataDiskSize int64) resource.TestCheckFunc {
+		return func(s *terraform.State) error {
+			id, err := vmIDFromState(s, resourceName)
+			if err != nil {
+				return err
+			}
+
+			vmConfig, err := te.NodeClient().VM(id).GetVM(context.Background())
+			if err != nil {
+				return fmt.Errorf("failed to get VM config: %w", err)
+			}
+
+			for _, iface := range []string{"scsi0", "scsi1"} {
+				dev := vmConfig.StorageDevices[iface]
+				if dev == nil || !strings.HasPrefix(dev.FileVolume, datastoreID+":") {
+					return fmt.Errorf("%s not on datastore %s: %+v", iface, datastoreID, dev)
+				}
+			}
+
+			scsi1 := vmConfig.StorageDevices["scsi1"]
+			if scsi1.AIO == nil || *scsi1.AIO != "io_uring" {
+				return fmt.Errorf("scsi1 lost aio=io_uring: %+v", scsi1)
+			}
+
+			if scsi1.Size == nil || scsi1.Size.InGigabytes() != dataDiskSize {
+				return fmt.Errorf("scsi1 is not %dG: %+v", dataDiskSize, scsi1.Size)
+			}
+
+			if vmConfig.EFIDisk == nil || !strings.HasPrefix(vmConfig.EFIDisk.FileVolume, datastoreID+":") {
+				return fmt.Errorf("efidisk0 not on datastore %s: %+v", datastoreID, vmConfig.EFIDisk)
+			}
+
+			for iface := range vmConfig.StorageDevices {
+				if strings.HasPrefix(iface, "unused") {
+					return fmt.Errorf("source volume left behind as %s", iface)
+				}
+			}
+
+			return nil
+		}
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: config(sourceDatastoreID, "none", 1, false),
+				Check: resource.ComposeTestCheckFunc(
+					checkVolumes(sourceDatastoreID, 1),
+					uptime.capture,
+				),
+			},
+			{
+				// reboot_after_update = false: an offline move would fail with a policy error.
+				Config: config(targetDatastoreID, "none", 1, false),
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes(resourceName, map[string]string{
+						"disk.0.datastore_id":     targetDatastoreID,
+						"disk.1.datastore_id":     targetDatastoreID,
+						"disk.1.aio":              "io_uring",
+						"efi_disk.0.datastore_id": targetDatastoreID,
+					}),
+					checkVolumes(targetDatastoreID, 1),
+					uptime.checkNotRestarted,
+					uptime.capture,
+				),
+			},
+			{
+				// reboot_after_update = true: the provider is allowed to reboot, and must not. scsi1 also grows.
+				Config: config(sourceDatastoreID, "none", 2, true),
+				Check: resource.ComposeTestCheckFunc(
+					checkVolumes(sourceDatastoreID, 2),
+					uptime.checkNotRestarted,
+					uptime.capture,
+				),
+			},
+			{
+				// A cache change is a pending change on a running VM, so the move goes offline.
+				Config: config(targetDatastoreID, "writeback", 2, true),
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes(resourceName, map[string]string{
+						"disk.0.datastore_id": targetDatastoreID,
+						"disk.0.cache":        "writeback",
+					}),
+					checkVolumes(targetDatastoreID, 2),
+					uptime.checkRestarted,
+				),
+			},
+			{
+				RefreshState: true,
+			},
+		},
+	})
+}
+
+// TestAccResourceVMDiskMovePendingChange verifies that a disk with a pending change from an earlier apply is not
+// moved live: move_disk would leave the pending change pointing at the source volume it deletes.
+func TestAccResourceVMDiskMovePendingChange(t *testing.T) {
+	te := InitEnvironment(t)
+	if te.ZfsDatastoreID == "" {
+		t.Skip("skipping: PROXMOX_VE_ACC_ZFS_DATASTORE_ID is not set")
+	}
+
+	const resourceName = "proxmox_virtual_environment_vm.test_disk_move_pending"
+
+	config := func(datastoreID, cache string, rebootAfterUpdate bool) string {
+		return te.RenderConfig(fmt.Sprintf(`
+		resource "proxmox_virtual_environment_vm" "test_disk_move_pending" {
+			node_name           = "{{.NodeName}}"
+			started             = true
+			stop_on_destroy     = true
+			reboot_after_update = %[1]t
+			name                = "test-disk-move-pending"
+
+			disk {
+				datastore_id = "%[2]s"
+				interface    = "scsi0"
+				size         = 1
+				cache        = "%[3]s"
+			}
+		}`, rebootAfterUpdate, datastoreID, cache))
+	}
+
+	pendingDiskChange := func(s *terraform.State) (any, error) {
+		id, err := vmIDFromState(s, resourceName)
+		if err != nil {
+			return nil, err
+		}
+
+		pending, err := te.NodeClient().VM(id).GetVMPendingConfig(context.Background())
+		if err != nil {
+			return nil, fmt.Errorf("failed to get pending VM config: %w", err)
+		}
+
+		for _, item := range pending {
+			if item.Key == "scsi0" {
+				return item.Pending, nil
+			}
+		}
+
+		return nil, errors.New("scsi0 not found in the VM config")
+	}
+
+	uptime := &vmUptimeTracker{t: t, te: te, resourceName: resourceName}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: config("local-lvm", "none", false),
+			},
+			{
+				// The VM is not rebooted, so the cache change stays pending.
+				Config: config("local-lvm", "writeback", false),
+				Check: resource.ComposeTestCheckFunc(
+					func(s *terraform.State) error {
+						change, err := pendingDiskChange(s)
+						if err != nil {
+							return err
+						}
+
+						if change == nil {
+							return errors.New("expected a pending change on scsi0")
+						}
+
+						return nil
+					},
+					uptime.capture,
+				),
+			},
+			{
+				Config:      config(te.ZfsDatastoreID, "writeback", false),
+				ExpectError: regexp.MustCompile(`cannot move disks between datastores`),
+			},
+			{
+				Config: config(te.ZfsDatastoreID, "writeback", true),
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes(resourceName, map[string]string{
+						"disk.0.datastore_id": te.ZfsDatastoreID,
+						"disk.0.cache":        "writeback",
+					}),
+					func(s *terraform.State) error {
+						change, err := pendingDiskChange(s)
+						if err != nil {
+							return err
+						}
+
+						if change != nil {
+							return fmt.Errorf("pending change left on scsi0 after the move: %v", change)
+						}
+
+						return nil
+					},
+					uptime.checkRestarted,
+				),
+			},
+		},
+	})
+}
+
+// TestAccResourceVMDiskMoveLiveRefused verifies the offline fallback for a target storage that PVE refuses to mirror
+// an aio=io_uring disk to while the VM is running. The LVM storage is defined on the volume group behind local-lvm.
+func TestAccResourceVMDiskMoveLiveRefused(t *testing.T) {
+	te := InitEnvironment(t)
+
+	const resourceName = "proxmox_virtual_environment_vm.test_disk_move_refused"
+
+	config := func(onLVM, rebootAfterUpdate bool) string {
+		datastoreID := `"local-lvm"`
+		if onLVM {
+			datastoreID = "proxmox_storage_lvm.test_disk_move_refused.id"
+		}
+
+		return te.RenderConfig(fmt.Sprintf(`
+		resource "proxmox_storage_lvm" "test_disk_move_refused" {
+			id           = "tfacc-disk-move-lvm"
+			nodes        = ["{{.NodeName}}"]
+			volume_group = "pve"
+			content      = ["images"]
+		}
+
+		resource "proxmox_virtual_environment_vm" "test_disk_move_refused" {
+			node_name           = "{{.NodeName}}"
+			started             = true
+			stop_on_destroy     = true
+			reboot_after_update = %[1]t
+			name                = "test-disk-move-refused"
+
+			disk {
+				datastore_id = %[2]s
+				interface    = "scsi0"
+				size         = 1
+			}
+		}`, rebootAfterUpdate, datastoreID))
+	}
+
+	uptime := &vmUptimeTracker{t: t, te: te, resourceName: resourceName}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: config(false, false),
+				Check:  uptime.capture,
+			},
+			{
+				Config:      config(true, false),
+				ExpectError: regexp.MustCompile(`cannot move disks between datastores`),
+			},
+			{
+				Config: config(true, true),
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes(resourceName, map[string]string{
+						"disk.0.datastore_id": "tfacc-disk-move-lvm",
+						"disk.0.aio":          "io_uring",
+					}),
+					uptime.checkRestarted,
+				),
+			},
+		},
+	})
+}
+
+// vmUptimeTracker detects whether a VM was restarted between two test steps.
+type vmUptimeTracker struct {
+	t            *testing.T
+	te           *Environment
+	resourceName string
+	captured     int
+}
+
+func (u *vmUptimeTracker) current(s *terraform.State) (int, error) {
+	id, err := vmIDFromState(s, u.resourceName)
+	if err != nil {
+		return 0, err
+	}
+
+	status, err := u.te.NodeClient().VM(id).GetVMStatus(context.Background())
+	if err != nil {
+		return 0, fmt.Errorf("failed to get VM status: %w", err)
+	}
+
+	if status.Uptime == nil {
+		return 0, errors.New("VM uptime is nil")
+	}
+
+	return *status.Uptime, nil
+}
+
+func (u *vmUptimeTracker) capture(s *terraform.State) error {
+	// wait for uptime to accumulate
+	time.Sleep(5 * time.Second)
+
+	current, err := u.current(s)
+	if err != nil {
+		return err
+	}
+
+	u.captured = current
+
+	return nil
+}
+
+func (u *vmUptimeTracker) checkNotRestarted(s *terraform.State) error {
+	current, err := u.current(s)
+	if err != nil {
+		return err
+	}
+
+	u.t.Logf("uptime before=%d, after=%d", u.captured, current)
+
+	if current < u.captured {
+		return fmt.Errorf("VM was restarted: uptime before=%d, after=%d", u.captured, current)
+	}
+
+	return nil
+}
+
+func (u *vmUptimeTracker) checkRestarted(s *terraform.State) error {
+	current, err := u.current(s)
+	if err != nil {
+		return err
+	}
+
+	u.t.Logf("uptime before=%d, after=%d", u.captured, current)
+
+	if current >= u.captured {
+		return fmt.Errorf("expected a VM restart: uptime before=%d, after=%d", u.captured, current)
+	}
+
+	return nil
 }
 
 func TestAccResourceVMDiskLinkedCloneResizeAndMove(t *testing.T) {

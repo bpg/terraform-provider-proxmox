@@ -6655,14 +6655,14 @@ func vmUpdate(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnosti
 	// preserving UEFI variable data instead of creating a new empty disk.
 	if d.HasChange(mkEFIDisk) {
 		if vmEfiDiskDatastoreChanged(d) {
+			// No reboot needed: move_disk mirrors the EFI disk of a running VM.
 			tflog.Warn(ctx, "EFI disk datastore is changing; the disk will be moved via move_disk API. "+
 				"Any other EFI disk attribute changes in this apply will take effect on the next apply.")
 		} else {
 			efiDisk := vmGetEfiDisk(d, nil)
 			updateBody.EFIDisk = efiDisk
+			rebootRequired = true
 		}
-
-		rebootRequired = true
 	}
 
 	// Prepare the new tpm state configuration.
@@ -7149,21 +7149,32 @@ func vmUpdate(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnosti
 		return updateDiags
 	}
 
-	if diskChanges != nil && diskChanges.shutdownForDisksRequired && !template {
-		powerOffForDiskMove := vmPowerOffForPendingChanges(ctx, vmAPI, d, false, true, power)
-		if powerOffForDiskMove.blockedByPolicy {
-			diags := rebootAfterUpdateDisabledError("move disks between datastores")
-			diags = append(diags, vmRead(ctx, d, m)...)
-
-			return diags
+	powerOffForDiskMove := func() diag.Diagnostics {
+		if template {
+			return nil
 		}
 
-		if powerOffForDiskMove.diags.HasError() {
-			return powerOffForDiskMove.diags
+		powerOff := vmPowerOffForPendingChanges(ctx, vmAPI, d, false, true, power)
+		if powerOff.blockedByPolicy {
+			diags := rebootAfterUpdateDisabledError("move disks between datastores")
+
+			return append(diags, vmRead(ctx, d, m)...)
+		}
+
+		if powerOff.diags.HasError() {
+			return powerOff.diags
+		}
+
+		return nil
+	}
+
+	if diskChanges != nil && diskChanges.shutdownForDisksRequired {
+		if diags := powerOffForDiskMove(); diags.HasError() {
+			return diags
 		}
 	}
 
-	updateDiags = append(updateDiags, vmUpdateDiskLocation(ctx, vmAPI, diskChanges)...)
+	updateDiags = append(updateDiags, vmUpdateDiskLocation(ctx, vmAPI, diskChanges, powerOffForDiskMove)...)
 	if updateDiags.HasError() {
 		return updateDiags
 	}
@@ -7394,8 +7405,9 @@ func vmPlanDiskLocationAndSizeChanges(
 					},
 				)
 
-				// Cannot be done while VM is running.
-				changes.shutdownForDisksRequired = true
+				if vmDiskMoveRequiresShutdown(oldIface, oldDisk, diskNewEntries[oldIface]) {
+					changes.shutdownForDisksRequired = true
+				}
 			} else {
 				return nil, diag.Errorf(
 					"Cannot move %s:%s to datastore %s in VM %d configuration, it is not owned by this VM!",
@@ -7442,6 +7454,22 @@ func vmPlanDiskLocationAndSizeChanges(
 		}
 	}
 
+	if len(changes.moveBodies) > 0 && !changes.shutdownForDisksRequired {
+		pending, err := vmAPI.GetVMPendingConfig(ctx)
+		if err != nil {
+			return nil, diag.FromErr(err)
+		}
+
+		// move_disk leaves a pending change of the moved disk in place, still pointing at the source volume it deletes.
+		// Stopping the VM applies the pending change first.
+		for _, moveBody := range changes.moveBodies {
+			if vmHasPendingChange(pending, moveBody.Disk) {
+				changes.shutdownForDisksRequired = true
+				break
+			}
+		}
+	}
+
 	if len(diskOldEntries) > 0 || len(diskNewEntries) > 0 {
 		vmConfig, err := vmAPI.GetVM(ctx)
 		if err != nil {
@@ -7476,12 +7504,48 @@ func vmPlanDiskLocationAndSizeChanges(
 	return changes, nil
 }
 
+// vmDiskMoveRequiresShutdown reports whether moving the disk on iface to another datastore needs a stopped VM.
+// PVE moves the disks of a running VM with drive-mirror, but refuses to move the TPM state while the VM runs.
+// A disk whose other options change in the same apply keeps the offline path: on a running VM PVE can store those
+// options as a pending change that still references the source volume, which the move then deletes.
+func vmDiskMoveRequiresShutdown(iface string, oldDisk, newDisk *vms.CustomStorageDevice) bool {
+	switch iface {
+	case "tpmstate0":
+		return true
+	case "efidisk0":
+		// Other EFI disk changes are not sent while its datastore changes, see vmUpdate.
+		return false
+	default:
+		return !disk.OnlyLocationOrSizeChanged(oldDisk, newDisk)
+	}
+}
+
+// vmHasPendingChange reports whether PVE holds a pending change or a pending delete for the given config key.
+func vmHasPendingChange(pending []vms.PendingConfigItem, key string) bool {
+	for _, item := range pending {
+		if item.Key == key && (item.Pending != nil || (item.Delete != nil && *item.Delete != 0)) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// vmLiveDiskMoveRefused reports whether PVE refused to mirror the disk of a running VM to the target storage.
+// PVE opens the mirror target with the aio setting of the source drive, and rejects io_uring on storages where it is
+// known to hang (LVM, CIFS, krbd). The same move is allowed once the VM is stopped.
+func vmLiveDiskMoveRefused(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "known to cause issues with aio=io_uring")
+}
+
 // vmUpdateDiskLocation moves disks between datastores.
-// The caller must ensure the VM is stopped when shutdownForDisksRequired is set.
+// The caller must ensure the VM is stopped when shutdownForDisksRequired is set. Otherwise the disks of a running VM
+// are moved live, and powerOff is called to retry offline a move that PVE only allows on a stopped VM.
 func vmUpdateDiskLocation(
 	ctx context.Context,
 	vmAPI *vms.Client,
 	changes *vmDiskLocationAndSizeChanges,
+	powerOff func() diag.Diagnostics,
 ) diag.Diagnostics {
 	if changes == nil || len(changes.moveBodies) == 0 {
 		return nil
@@ -7490,7 +7554,21 @@ func vmUpdateDiskLocation(
 	var diags diag.Diagnostics
 
 	for _, reqBody := range changes.moveBodies {
-		diags = append(diags, sdkresource.TaskResultDiags(vmAPI.MoveVMDisk(ctx, reqBody), "VM disk move")...)
+		result := vmAPI.MoveVMDisk(ctx, reqBody)
+
+		if !changes.shutdownForDisksRequired && vmLiveDiskMoveRefused(result.Err()) {
+			tflog.Info(ctx, fmt.Sprintf("Live move of %s was refused, moving it with the VM stopped", reqBody.Disk))
+
+			diags = append(diags, powerOff()...)
+			if diags.HasError() {
+				return diags
+			}
+
+			changes.shutdownForDisksRequired = true
+			result = vmAPI.MoveVMDisk(ctx, reqBody)
+		}
+
+		diags = append(diags, sdkresource.TaskResultDiags(result, "VM disk move")...)
 		if diags.HasError() {
 			return diags
 		}

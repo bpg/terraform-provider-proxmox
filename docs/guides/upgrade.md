@@ -37,6 +37,23 @@ This guide documents breaking changes across provider versions and the recommend
 
 -> **Tip:** Upgrade one minor version at a time when crossing multiple breaking changes. This makes it easier to isolate issues.
 
+## v0.125.0
+
+### Disks of a running VM are moved without a shutdown
+
+When you change `datastore_id` of a `disk` or `efi_disk` of a running `proxmox_virtual_environment_vm`, the provider now moves the disk while the VM keeps running. Before, it shut the VM down, moved the disk and started the VM again.
+
+The VM is still shut down for the move in these cases:
+
+- other options of the same disk (`cache`, `discard`, `ssd`, …) change in the same apply;
+- the disk has a pending change that waits for a reboot;
+- Proxmox VE refuses to move the disk of a running VM: a disk with `aio = "io_uring"` (the default) moved to an LVM or CIFS datastore;
+- the datastore of `tpm_state` changes.
+
+With `reboot_after_update = false`, a move that needs no shutdown now succeeds. Before, every disk move of a running VM failed with this setting. A move that needs a shutdown still fails.
+
+**Action required:** None. If you relied on the VM being restarted by a disk move, restart it yourself.
+
 ## v0.124.0
 
 ### VM and container create and clone no longer adopt an existing guest
@@ -352,6 +369,8 @@ The `template` attribute on `proxmox_virtual_environment_vm` no longer forces re
 ### Shutdown operations fail when `reboot_after_update = false`
 
 Operations that require a VM shutdown — TPM state migration, cloud-init disk move, template conversion, and disk move — now fail with an error when `reboot_after_update = false`, instead of silently powering off the VM.
+
+-> Since v0.125.0 most disk moves no longer need a shutdown, see [Disks of a running VM are moved without a shutdown](#disks-of-a-running-vm-are-moved-without-a-shutdown).
 
 **Before:** The provider would silently shut down a running VM even when `reboot_after_update = false`.
 
