@@ -166,6 +166,22 @@ func (r *Resource) Create(ctx context.Context, req resource.CreateRequest, resp 
 		return
 	}
 
+	// The VM exists from here on. Store what Delete needs, so a failure in a later step leaves a tainted resource
+	// that the next apply replaces, instead of a VM outside the state.
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), plan.ID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("node_name"), plan.NodeName)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("clone"), plan.Clone)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("stop_on_destroy"), plan.StopOnDestroy)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("purge_on_destroy"), plan.PurgeOnDestroy)...)
+	resp.Diagnostics.Append(
+		resp.State.SetAttribute(ctx, path.Root("delete_unreferenced_disks_on_destroy"), plan.DeleteUnreferencedDisksOnDestroy)...,
+	)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("timeouts"), plan.Timeouts)...)
+
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	vmAPI := r.client.Node(targetNode).VM(int(plan.ID.ValueInt64()))
 
 	// Read current VM config to get existing disk file paths before updating
@@ -694,10 +710,18 @@ func applyDisks(
 
 		device := vms.CustomStorageDevice{}
 
+		// start from the current device, so options the disk has from the template
+		// and that the configuration does not set keep their value
+		if !isNewDisk {
+			device = *currentDevice
+			device.ImportFrom = nil
+			// the format is derived from the volume's file extension when the disk
+			// line is read, sending it back would store it on the disk
+			device.Format = nil
+		}
+
 		if !cfg.File.IsUnknown() && !cfg.File.IsNull() {
 			device.FileVolume = cfg.File.ValueString()
-		} else if !isNewDisk {
-			device.FileVolume = currentDevice.FileVolume
 		}
 
 		// import_from only creates a disk, an existing one is never imported again
@@ -790,7 +814,9 @@ func applyDisks(
 			device.Serial = cfg.Serial.ValueStringPointer()
 		}
 
-		if isNewDisk && !cfg.SSD.IsUnknown() && !cfg.SSD.IsNull() {
+		// PVE rejects ssd on virtio disks, so on an existing disk it is only set on
+		// the other buses
+		if (isNewDisk || !strings.HasPrefix(slot, "virtio")) && !cfg.SSD.IsUnknown() && !cfg.SSD.IsNull() {
 			device.SSD = proxmoxtypes.CustomBoolPtr(cfg.SSD.ValueBoolPointer())
 		}
 

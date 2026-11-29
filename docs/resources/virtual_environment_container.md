@@ -268,9 +268,10 @@ The `mount_point.volume` attribute accepts three forms:
     second `mp1`, and so on. Appending a block, removing the last block, or
     reconfiguring an existing one is applied in place, and a running container
     is restarted. Removing or inserting a block before existing ones recreates
-    the container, as does changing the `size` of a mount point whose `volume`
+    the container, as does decreasing the `size` of a mount point whose `volume`
     is a datastore ID, or pointing its `volume` at a different datastore ID or
-    host path. Changing `volume` to the ID of another existing volume is
+    host path. Increasing the `size` of such a mount point resizes the volume
+    in place. Changing `volume` to the ID of another existing volume is
     applied in place: the new volume is attached and the previous one stays on
     the datastore as an unused volume. Proxmox VE does not check that the new
     volume exists, and it keeps the real size of an existing volume: a `size`
@@ -459,6 +460,87 @@ this has not been tested — do not assume it behaves like a `shared` bind mount
 
 - `ipv4` - The map of IPv4 addresses per network devices. Returns the first address for each network device, if multiple addresses are assigned.
 - `ipv6` - The map of IPv6 addresses per network device. Returns the first address for each network device, if multiple addresses are assigned.
+
+## Example: Shared data volumes
+
+In this example container `data_holder` holds two data volumes, and is not used
+as an actual container, but only as an owner of the volumes.
+It is never started.
+
+Container `data_user` mounts those volumes at `/mnt/data0` and `/mnt/data1`.
+**Container `data_user` can be *re-created/replaced* without losing data stored
+on volumes owned by `data_holder`.**
+
+~> **Experimental** Please test your configuration first in an environment where you can tolerate the potential data loss.
+
+~> Do *not* simultaneously run more than one container using the same volume.
+For most filesystems, mounting one volume in multiple containers will cause
+errors or even data corruption.
+
+```hcl
+resource "proxmox_virtual_environment_container" "data_holder" {
+  node_name     = "first-node"
+  started       = false
+  start_on_boot = false
+
+  mount_point {
+    volume = "local-lvm"
+    size   = "1G"
+    path   = "/mnt/data0"
+  }
+
+  mount_point {
+    volume = "local-lvm"
+    size   = "4G"
+    path   = "/mnt/data1"
+  }
+
+  # ... disk, initialization, network_interface, operating_system, etc.
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "proxmox_virtual_environment_container" "data_user" {
+  node_name = "first-node"
+
+  # mounted volumes from data_holder
+  mount_point {
+    volume = proxmox_virtual_environment_container.data_holder.mount_point[0].path_in_datastore
+    path   = "/mnt/data0"
+  }
+
+  mount_point {
+    volume = proxmox_virtual_environment_container.data_holder.mount_point[1].path_in_datastore
+    path   = "/mnt/data1"
+  }
+
+  # ... disk, initialization, network_interface, operating_system, etc.
+}
+```
+
+-> Mount points are positional: `mount_point[0]` is `mp0`, `mount_point[1]` is
+`mp1`, and so on. Always *append* new mount points at the end of the holder's
+list. Inserting or removing a block before existing ones shifts the positions
+and recreates the holder container and its volumes.
+
+-> On the consumer, omit `size` on a borrowed mount point. The volume already
+exists and Proxmox VE manages its real size. A `size` that stops matching it,
+for example after the holder's volume has been grown, shows as a change on
+every plan.
+
+~> Stop the consumer before increasing the `size` of a holder mount point, and
+apply that stop on its own first. While a running consumer has the volume
+mounted, Proxmox VE grows the volume but cannot grow the filesystem on it: the
+apply succeeds and the consumer keeps seeing the old size, even after a
+restart.
+
+~> Do *not* migrate the holder while a consumer uses its volumes: keep
+`migrate = false` (the default) and do not change its `node_name`. Migrating
+the holder copies its volumes to the target node but cannot remove the source
+copies that a running consumer still mounts, which leaves the live data
+stranded on the source node.
 
 ## Import
 
