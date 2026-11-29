@@ -355,9 +355,9 @@ func TestDiskUpdateSkipsDatastoreOnlyChange(t *testing.T) {
 
 	prior := schema.TestResourceDataRaw(t, Schema(), map[string]any{
 		MkDisk: []any{
-			disk("scsi0", "fastpool", 10, "none"),
-			disk("scsi1", "fastpool", 10, "none"),
-			disk("scsi2", "fastpool", 10, "none"),
+			disk("scsi0", "local-lvm", 10, "none"),
+			disk("scsi1", "local-lvm", 10, "none"),
+			disk("scsi2", "local-lvm", 10, "none"),
 		},
 	})
 	prior.SetId("100")
@@ -367,9 +367,9 @@ func TestDiskUpdateSkipsDatastoreOnlyChange(t *testing.T) {
 
 	diff, err := sm.Diff(context.Background(), state, terraform.NewResourceConfigRaw(map[string]any{
 		MkDisk: []any{
-			disk("scsi0", "vmpool", 10, "none"),
-			disk("scsi1", "vmpool", 20, "none"),
-			disk("scsi2", "vmpool", 10, "writeback"),
+			disk("scsi0", "tank", 10, "none"),
+			disk("scsi1", "tank", 20, "none"),
+			disk("scsi2", "tank", 10, "writeback"),
 		},
 	}), nil, nil, true)
 	require.NoError(t, err)
@@ -381,9 +381,9 @@ func TestDiskUpdateSkipsDatastoreOnlyChange(t *testing.T) {
 	require.NoError(t, err)
 
 	currentDisks := vms.CustomStorageDevices{
-		"scsi0": &vms.CustomStorageDevice{FileVolume: "fastpool:vm-100-disk-0", Size: types.DiskSizeFromGigabytes(10)},
-		"scsi1": &vms.CustomStorageDevice{FileVolume: "fastpool:vm-100-disk-1", Size: types.DiskSizeFromGigabytes(10)},
-		"scsi2": &vms.CustomStorageDevice{FileVolume: "fastpool:vm-100-disk-2", Size: types.DiskSizeFromGigabytes(10)},
+		"scsi0": &vms.CustomStorageDevice{FileVolume: "local-lvm:vm-100-disk-0", Size: types.DiskSizeFromGigabytes(10)},
+		"scsi1": &vms.CustomStorageDevice{FileVolume: "local-lvm:vm-100-disk-1", Size: types.DiskSizeFromGigabytes(10)},
+		"scsi2": &vms.CustomStorageDevice{FileVolume: "local-lvm:vm-100-disk-2", Size: types.DiskSizeFromGigabytes(10)},
 	}
 
 	updateBody := &vms.UpdateRequestBody{}

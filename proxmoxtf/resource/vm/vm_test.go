@@ -738,14 +738,14 @@ func TestVMDiskMoveRequiresShutdown(t *testing.T) {
 		newDisk  *vms.CustomStorageDevice
 		expected bool
 	}{
-		{"scsi datastore only", "scsi0", device("fastpool", 8, "none"), device("vmpool", 8, "none"), false},
-		{"scsi datastore and size", "scsi0", device("fastpool", 8, "none"), device("vmpool", 16, "none"), false},
-		{"virtio datastore only", "virtio0", device("fastpool", 8, "none"), device("vmpool", 8, "none"), false},
-		{"sata datastore only", "sata1", device("fastpool", 8, "none"), device("vmpool", 8, "none"), false},
-		{"ide datastore only", "ide1", device("fastpool", 8, "none"), device("vmpool", 8, "none"), false},
-		{"scsi datastore and cache", "scsi0", device("fastpool", 8, "none"), device("vmpool", 8, "writeback"), true},
-		{"efi disk", "efidisk0", device("fastpool", 1, "none"), device("vmpool", 1, "none"), false},
-		{"tpm state", "tpmstate0", device("fastpool", 1, "none"), device("vmpool", 1, "none"), true},
+		{"scsi datastore only", "scsi0", device("local-lvm", 8, "none"), device("tank", 8, "none"), false},
+		{"scsi datastore and size", "scsi0", device("local-lvm", 8, "none"), device("tank", 16, "none"), false},
+		{"virtio datastore only", "virtio0", device("local-lvm", 8, "none"), device("tank", 8, "none"), false},
+		{"sata datastore only", "sata1", device("local-lvm", 8, "none"), device("tank", 8, "none"), false},
+		{"ide datastore only", "ide1", device("local-lvm", 8, "none"), device("tank", 8, "none"), false},
+		{"scsi datastore and cache", "scsi0", device("local-lvm", 8, "none"), device("tank", 8, "writeback"), true},
+		{"efi disk", "efidisk0", device("local-lvm", 1, "none"), device("tank", 1, "none"), false},
+		{"tpm state", "tpmstate0", device("local-lvm", 1, "none"), device("tank", 1, "none"), true},
 	}
 
 	for _, tt := range tests {
