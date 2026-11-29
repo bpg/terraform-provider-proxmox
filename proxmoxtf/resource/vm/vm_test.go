@@ -824,6 +824,14 @@ func TestVMPowerTrackerEnsureStopped(t *testing.T) {
 			var shutdownCalls atomic.Int32
 			var stopCalls atomic.Int32
 
+			writeJSON := func(w http.ResponseWriter, payload any) {
+				w.Header().Set("Content-Type", "application/json")
+
+				if err := json.NewEncoder(w).Encode(payload); err != nil {
+					panic(err)
+				}
+			}
+
 			mux := http.NewServeMux()
 			mux.HandleFunc("GET /api2/json/nodes/pve/qemu/100/status/current", func(w http.ResponseWriter, _ *http.Request) {
 				status := "running"
@@ -831,30 +839,25 @@ func TestVMPowerTrackerEnsureStopped(t *testing.T) {
 					status = "stopped"
 				}
 
-				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(map[string]any{
+				writeJSON(w, map[string]any{
 					"data": map[string]any{"status": status, "vmid": 100},
 				})
 			})
 			mux.HandleFunc("GET /api2/json/nodes/pve/qemu/100/config", func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(map[string]any{"data": tt.configData})
+				writeJSON(w, map[string]any{"data": tt.configData})
 			})
 			mux.HandleFunc("POST /api2/json/nodes/pve/qemu/100/status/shutdown", func(w http.ResponseWriter, _ *http.Request) {
 				shutdownCalls.Add(1)
 				stopped.Store(true)
-				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(map[string]any{"data": testUPID})
+				writeJSON(w, map[string]any{"data": testUPID})
 			})
 			mux.HandleFunc("POST /api2/json/nodes/pve/qemu/100/status/stop", func(w http.ResponseWriter, _ *http.Request) {
 				stopCalls.Add(1)
 				stopped.Store(true)
-				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(map[string]any{"data": testUPID})
+				writeJSON(w, map[string]any{"data": testUPID})
 			})
 			mux.HandleFunc("GET /api2/json/nodes/pve/tasks/"+testUPID+"/status", func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(map[string]any{
+				writeJSON(w, map[string]any{
 					"data": map[string]any{"status": "stopped", "exitstatus": "OK"},
 				})
 			})
