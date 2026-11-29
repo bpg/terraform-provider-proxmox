@@ -507,13 +507,11 @@ resource "proxmox_virtual_environment_container" "data_user" {
   # mounted volumes from data_holder
   mount_point {
     volume = proxmox_virtual_environment_container.data_holder.mount_point[0].path_in_datastore
-    size   = "1G"
     path   = "/mnt/data0"
   }
 
   mount_point {
     volume = proxmox_virtual_environment_container.data_holder.mount_point[1].path_in_datastore
-    size   = "4G"
     path   = "/mnt/data1"
   }
 
@@ -526,9 +524,16 @@ resource "proxmox_virtual_environment_container" "data_user" {
 list. Inserting or removing a block before existing ones shifts the positions
 and recreates the holder container and its volumes.
 
--> On the consumer, either omit `size` on a borrowed mount point or copy it
-verbatim from the holder. The volume already exists and Proxmox VE manages
-its real size; matching the holder's `size` exactly keeps plans clean.
+-> On the consumer, omit `size` on a borrowed mount point. The volume already
+exists and Proxmox VE manages its real size. A `size` that stops matching it,
+for example after the holder's volume has been grown, shows as a change on
+every plan.
+
+~> Stop the consumer before increasing the `size` of a holder mount point, and
+apply that stop on its own first. While a running consumer has the volume
+mounted, Proxmox VE grows the volume but cannot grow the filesystem on it: the
+apply succeeds and the consumer keeps seeing the old size, even after a
+restart.
 
 ~> Do *not* migrate the holder while a consumer uses its volumes: keep
 `migrate = false` (the default) and do not change its `node_name`. Migrating
