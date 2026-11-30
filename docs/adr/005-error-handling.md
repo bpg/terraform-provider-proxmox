@@ -201,6 +201,15 @@ resp.State.Set(ctx, &plan)
 
 If `State.Set` fails (e.g., due to a type mismatch between the model struct and the schema), the error will be silently lost. Terraform will report success while the state is incomplete or corrupted.
 
+### Confirming Resource Absence
+
+In a resource Read, call `resp.State.RemoveResource(ctx)` only when the target's own GET returns an error that matches `api.ErrResourceDoesNotExist`. Use list, search, and cluster-wide endpoints to locate objects. A missing list entry is inconclusive because permissions can hide objects and cluster data can lag. If the object-specific lookup fails for another reason, return a diagnostic and retain the prior state.
+
+- **VM lookup:** `GET /cluster/resources?type=vm` can briefly omit a VM created on another node. The SDK VM Read checks `GET /nodes/{node}/qemu/{vmid}/config` on the discovered node, or on the node recorded in state when the list misses the VM.
+- **Bridge lookup:** `GET /nodes/{node}/network` can omit a configured bridge when the caller has neither effective `SDN.Audit` nor `SDN.Use` access for it. This SDN permission filter applies only to `bridge` and `OVSBridge` entries. The object-specific `GET /nodes/{node}/network/{iface}` checks `Sys.Audit` on the node. Translate its HTTP 400 `iface` parameter error `interface does not exist` to `api.ErrResourceDoesNotExist` in the domain client while preserving the original error. See [`DeleteNetworkInterface`](../../proxmox/nodes/network.go) for the existing HTTP 400 check, case-sensitive message match, and `errors.Join` pattern. Preserve other HTTP 400 responses and permission failures as errors.
+
+**Current implementation gap:** `proxmox_network_linux_bridge`, `proxmox_network_linux_vlan`, and `proxmox_network_linux_bond` still remove state when `ListNetworkInterfaces` succeeds but omits the target. The deprecated bridge and VLAN resource names share those Read implementations. The node client does not yet wrap the individual GET. [Issue #3378](https://github.com/bpg/terraform-provider-proxmox/issues/3378) tracks this migration.
+
 ### Datasource Error Handling
 
 Datasources differ from resources in their error handling for not-found scenarios:
@@ -210,17 +219,6 @@ Datasources differ from resources in their error handling for not-found scenario
 | Target not found | `resp.State.RemoveResource(ctx)` after [confirming absence](#confirming-resource-absence) | `resp.Diagnostics.AddError("[Resource] Not Found", ...)` (configuration error) |
 | Read source      | `req.State.Get(ctx, &state)`                                                              | `req.Config.Get(ctx, &config)`                                                 |
 | Configure type   | `config.Resource`                                                                         | `config.DataSource`                                                            |
-
-#### Confirming Resource Absence
-
-In a resource Read, call `resp.State.RemoveResource(ctx)` only when the target's own GET returns an error that matches `api.ErrResourceDoesNotExist`. Use list, search, and cluster-wide endpoints to locate objects. A missing list entry is inconclusive because permissions can hide objects and cluster data can lag. If the object-specific lookup fails for another reason, return a diagnostic and retain the prior state.
-
-- **VM lookup:** `GET /cluster/resources?type=vm` can briefly omit a VM created on another node. The SDK VM Read checks `GET /nodes/{node}/qemu/{vmid}/config` on the discovered node, or on the node recorded in state when the list misses the VM.
-- **Bridge lookup:** `GET /nodes/{node}/network` can omit a configured bridge when the caller has neither effective `SDN.Audit` nor `SDN.Use` access for it. The object-specific `GET /nodes/{node}/network/{iface}` checks `Sys.Audit` on the node. Translate its HTTP 400 `iface` parameter error `interface does not exist` to `api.ErrResourceDoesNotExist` in the domain client while preserving the original error. See [`DeleteNetworkInterface`](../../proxmox/nodes/network.go) for the existing HTTP 400 check, case-sensitive message match, and `errors.Join` pattern. Preserve other HTTP 400 responses and permission failures as errors.
-
-**Current implementation gap:** `proxmox_network_linux_bridge`, `proxmox_network_linux_vlan`, and `proxmox_network_linux_bond` still remove state when `ListNetworkInterfaces` succeeds but omits the target. The deprecated bridge and VLAN resource names share those Read implementations. The node client does not yet wrap the individual GET. [Issue #3378](https://github.com/bpg/terraform-provider-proxmox/issues/3378) tracks this migration.
-
-#### Datasource Not-Found Errors
 
 **A datasource must never call `resp.State.RemoveResource(ctx)`.** If the queried resource does not exist, this is a configuration error — the user specified an invalid ID. Return an error diagnostic instead:
 
