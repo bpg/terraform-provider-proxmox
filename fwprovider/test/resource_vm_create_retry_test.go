@@ -76,6 +76,62 @@ func TestAccResourceVMCreateNoWorkerUPID(t *testing.T) {
 	}
 }
 
+func TestAccResourceVMUpdateNoWorkerUPID(t *testing.T) {
+	tests := []struct {
+		name     string
+		resource string
+		config   string
+	}{
+		{
+			name:     "sdk vm",
+			resource: "proxmox_virtual_environment_vm.test",
+			config: `
+			resource "proxmox_virtual_environment_vm" "test" {
+				node_name   = "{{.NodeName}}"
+				name        = "test-update-no-worker"
+				description = "{{.Description}}"
+				started     = false
+			}`,
+		},
+		{
+			name:     "framework vm",
+			resource: "proxmox_vm.test",
+			config: `
+			resource "proxmox_vm" "test" {
+				node_name   = "{{.NodeName}}"
+				name        = "test-update-no-worker"
+				description = "{{.Description}}"
+			}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			te := InitEnvironment(t)
+
+			config := func(description string) string {
+				te.AddTemplateVars(map[string]any{"Description": description})
+				return te.RenderConfig(tt.config)
+			}
+
+			resource.Test(t, resource.TestCase{
+				ProtoV6ProviderFactories: te.AccProviders,
+				Steps: []resource.TestStep{
+					{
+						Config: config("before"),
+					},
+					{
+						// PVE kills the worker it failed to start, so the update is sent again and goes through
+						PreConfig: func() { forceNoWorkerUPID(te) },
+						Config:    config("after"),
+						Check:     ResourceAttributes(tt.resource, map[string]string{"description": "after"}),
+					},
+				},
+			})
+		})
+	}
+}
+
 // stopNoWorkerUPID stops the signals forceNoWorkerUPID started; [s] keeps pkill from matching the shell that runs it.
 const stopNoWorkerUPID = "pkill -f 'perl -MTime::HiRe[s]=usleep' || true"
 
