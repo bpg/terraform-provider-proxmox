@@ -214,6 +214,13 @@ After a successful Read, all Computed attributes must have a known value — nul
 
 For list datasources that return collections (e.g., `proxmox_backup_jobs`), an empty result set is valid and should not produce an error.
 
+### Confirming Resource Absence
+
+In a resource Read, call `resp.State.RemoveResource(ctx)` only when the target's own GET endpoint returns an error that matches `api.ErrResourceDoesNotExist`. Use list, search, and cluster-wide endpoints to locate objects, then check the target's own endpoint to confirm absence. A missing entry in a list is inconclusive because permission filtering can hide objects and cluster data can lag.
+
+- VM lookup: `GET /cluster/resources?type=vm` can briefly omit a VM created on another node. Check `GET /nodes/{node}/qemu/{vmid}/config` on the target node before removing the VM from state.
+- Bridge lookup: `GET /nodes/{node}/network` can omit a bridge due to permission filtering. Use `GET /nodes/{node}/network/{iface}` with `Sys.Audit` on the node to check the individual interface. Translate the endpoint's specific HTTP 400 response for a missing interface to `api.ErrResourceDoesNotExist`. Preserve permission failures and other HTTP 400 responses as errors.
+
 ### Error Inspection
 
 Use standard Go error inspection:
