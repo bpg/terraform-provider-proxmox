@@ -143,14 +143,25 @@ func (c *Client) GetZone(ctx context.Context, id string) (*ZoneData, error) {
 
 Resources check sentinel errors to determine behavior, then convert remaining errors to Terraform diagnostics:
 
-**Read — remove from state when resource is gone:**
+**Read — remove from state after confirming resource absence:**
+
+Use the resource's own GET endpoint to check whether it exists. See [Confirming Resource Absence](#confirming-resource-absence) for cases where a list lookup is inconclusive.
 
 ```go
-if errors.Is(err, api.ErrResourceDoesNotExist) {
-    resp.State.RemoveResource(ctx)
+data, err := r.client.SDNVnets(state.ID.ValueString()).GetVnet(ctx)
+if err != nil {
+    if errors.Is(err, api.ErrResourceDoesNotExist) {
+        resp.State.RemoveResource(ctx)
+        return
+    }
+
+    resp.Diagnostics.AddError("Unable to Read SDN VNet", err.Error())
     return
 }
-resp.Diagnostics.AddError("Unable to Read SDN VNet", err.Error())
+
+readModel := &model{}
+readModel.fromAPI(state.ID.ValueString(), data)
+resp.Diagnostics.Append(resp.State.Set(ctx, readModel)...)
 ```
 
 **Delete — ignore already-gone resources:**
@@ -194,11 +205,22 @@ If `State.Set` fails (e.g., due to a type mismatch between the model struct and 
 
 Datasources differ from resources in their error handling for not-found scenarios:
 
-| Scenario         | Resource Behavior                                      | Datasource Behavior                                                            |
-| ---------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| Target not found | `resp.State.RemoveResource(ctx)` (triggers recreation) | `resp.Diagnostics.AddError("[Resource] Not Found", ...)` (configuration error) |
-| Read source      | `req.State.Get(ctx, &state)`                           | `req.Config.Get(ctx, &config)`                                                 |
-| Configure type   | `config.Resource`                                      | `config.DataSource`                                                            |
+| Scenario         | Resource Behavior                                                                         | Datasource Behavior                                                            |
+| ---------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Target not found | `resp.State.RemoveResource(ctx)` after [confirming absence](#confirming-resource-absence) | `resp.Diagnostics.AddError("[Resource] Not Found", ...)` (configuration error) |
+| Read source      | `req.State.Get(ctx, &state)`                                                              | `req.Config.Get(ctx, &config)`                                                 |
+| Configure type   | `config.Resource`                                                                         | `config.DataSource`                                                            |
+
+#### Confirming Resource Absence
+
+In a resource Read, call `resp.State.RemoveResource(ctx)` only when the target's own GET returns an error that matches `api.ErrResourceDoesNotExist`. Use list, search, and cluster-wide endpoints to locate objects. A missing list entry is inconclusive because permissions can hide objects and cluster data can lag. If the object-specific lookup fails for another reason, return a diagnostic and retain the prior state.
+
+- **VM lookup:** `GET /cluster/resources?type=vm` can briefly omit a VM created on another node. The SDK VM Read checks `GET /nodes/{node}/qemu/{vmid}/config` on the discovered node, or on the node recorded in state when the list misses the VM.
+- **Bridge lookup:** `GET /nodes/{node}/network` can omit a configured bridge when the caller has neither effective `SDN.Audit` nor `SDN.Use` access for it. The object-specific `GET /nodes/{node}/network/{iface}` checks `Sys.Audit` on the node. Translate its HTTP 400 `iface` parameter error `interface does not exist` to `api.ErrResourceDoesNotExist` in the domain client while preserving the original error. See [`DeleteNetworkInterface`](../../proxmox/nodes/network.go) for the existing HTTP 400 check, case-sensitive message match, and `errors.Join` pattern. Preserve other HTTP 400 responses and permission failures as errors.
+
+**Current implementation gap:** `proxmox_network_linux_bridge`, `proxmox_network_linux_vlan`, and `proxmox_network_linux_bond` still remove state when `ListNetworkInterfaces` succeeds but omits the target. The deprecated bridge and VLAN resource names share those Read implementations. The node client does not yet wrap the individual GET. [Issue #3378](https://github.com/bpg/terraform-provider-proxmox/issues/3378) tracks this migration.
+
+#### Datasource Not-Found Errors
 
 **A datasource must never call `resp.State.RemoveResource(ctx)`.** If the queried resource does not exist, this is a configuration error — the user specified an invalid ID. Return an error diagnostic instead:
 
@@ -213,13 +235,6 @@ if errors.Is(err, api.ErrResourceDoesNotExist) {
 After a successful Read, all Computed attributes must have a known value — null means "unknown" which is only valid during planning. Convert nil API pointers to sensible defaults: `""` for strings, `false` for bools, empty collections for sets/maps.
 
 For list datasources that return collections (e.g., `proxmox_backup_jobs`), an empty result set is valid and should not produce an error.
-
-### Confirming Resource Absence
-
-In a resource Read, call `resp.State.RemoveResource(ctx)` only when the target's own GET endpoint returns an error that matches `api.ErrResourceDoesNotExist`. Use list, search, and cluster-wide endpoints to locate objects, then check the target's own endpoint to confirm absence. A missing entry in a list is inconclusive because permission filtering can hide objects and cluster data can lag.
-
-- VM lookup: `GET /cluster/resources?type=vm` can briefly omit a VM created on another node. Check `GET /nodes/{node}/qemu/{vmid}/config` on the target node before removing the VM from state.
-- Bridge lookup: `GET /nodes/{node}/network` can omit a bridge due to permission filtering. Use `GET /nodes/{node}/network/{iface}` with `Sys.Audit` on the node to check the individual interface. Translate the endpoint's specific HTTP 400 response for a missing interface to `api.ErrResourceDoesNotExist`. Preserve permission failures and other HTTP 400 responses as errors.
 
 ### Error Inspection
 
@@ -304,7 +319,8 @@ Do not retry on:
 - Returning errors from Delete when the resource is already gone — check `errors.Is(err, api.ErrResourceDoesNotExist)` first.
 - Using `"Error"`, `"Failed to"`, or `"Could not"` prefixes in new code — use `"Unable to [Action] [Resource]"`.
 - Wrapping errors with `fmt.Errorf("...: %v", err)` instead of `%w` — breaks error chain inspection.
-- Forgetting `resp.State.RemoveResource(ctx)` in Read when the resource no longer exists.
+- Forgetting `resp.State.RemoveResource(ctx)` in Read after the resource's own GET confirms absence. See [Confirming Resource Absence](#confirming-resource-absence).
+- Removing a resource from state after a miss from a list, search, or cluster-wide endpoint. Check the resource's own GET endpoint first. See [Confirming Resource Absence](#confirming-resource-absence).
 - Using `IsTransientAPIError` alone as a delete retry predicate — it will retry on `ErrResourceDoesNotExist` when it arrives via HTTP 500. Always combine with `!errors.Is(err, api.ErrResourceDoesNotExist)`. See [Retry Policies](#retry-policies).
 - Saving `plan` directly to state after Create (`resp.State.Set(ctx, &plan)`) — always read back from the API. See [Read-Back After Create and Update](#read-back-after-create-and-update).
 - Using bare `resp.State.Set()` without wrapping in `resp.Diagnostics.Append()` — silently discards state serialization errors. See [State Set Error Propagation](#state-set-error-propagation).
