@@ -14,10 +14,14 @@ package test
 import (
 	"fmt"
 	"math/rand"
+	"os"
+	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/stretchr/testify/require"
 )
 
 func TestAccResourceVMCreateNoWorkerUPID(t *testing.T) {
@@ -114,6 +118,10 @@ func TestAccResourceVMUpdateNoWorkerUPID(t *testing.T) {
 				return te.RenderConfig(tt.config)
 			}
 
+			logPath := filepath.Join(t.TempDir(), "provider.log")
+			t.Setenv("TF_LOG", "WARN")
+			t.Setenv("TF_LOG_PATH", logPath)
+
 			resource.Test(t, resource.TestCase{
 				ProtoV6ProviderFactories: te.AccProviders,
 				Steps: []resource.TestStep{
@@ -121,13 +129,21 @@ func TestAccResourceVMUpdateNoWorkerUPID(t *testing.T) {
 						Config: config("before"),
 					},
 					{
-						// PVE kills the worker it failed to start, so the update is sent again and goes through
-						PreConfig: func() { forceNoWorkerUPID(te) },
+						// PVE never runs a worker it failed to start, so the update is sent again and goes through.
+						// The signals stop after 1s, which leaves the last attempt spare.
+						PreConfig: func() { forceNoWorkerUPIDFor(te, 1) },
 						Config:    config("after"),
 						Check:     ResourceAttributes(tt.resource, map[string]string{"description": "after"}),
 					},
 				},
 			})
+
+			raw, err := os.ReadFile(logPath)
+			require.NoError(t, err)
+
+			log := string(raw)
+			require.True(t, strings.Contains(log, "retrying VM config update"), "the update was not retried")
+			require.True(t, strings.Contains(log, "got no worker upid"), "the update did not fail with a failed worker start")
 		})
 	}
 }
@@ -142,6 +158,13 @@ const stopNoWorkerUPID = "pkill -f 'perl -MTime::HiRe[s]=usleep' || true"
 func forceNoWorkerUPID(te *Environment) {
 	te.t.Helper()
 
+	forceNoWorkerUPIDFor(te, 2)
+}
+
+// forceNoWorkerUPIDFor is forceNoWorkerUPID with the signals lasting the given number of seconds after the first child.
+func forceNoWorkerUPIDFor(te *Environment, seconds int) {
+	te.t.Helper()
+
 	te.t.Cleanup(func() { nodeExecRootCleanup(te, stopNoWorkerUPID) })
 
 	te.ExecuteNodeCommands([]string{
@@ -149,7 +172,7 @@ func forceNoWorkerUPID(te *Environment) {
 			`sub kids { open(my $f, "<", "/proc/$_[0]/task/$_[0]/children") or return; split " ", <$f> // "" } ` +
 			`my %old = map { $_ => 1 } map { kids($_) } @ARGV; my $stop; ` +
 			`while (!$stop || time < $stop) { for my $w (@ARGV) { my @new = grep { !$old{$_} } kids($w) or next; ` +
-			`$old{$_} = 1 for @new; $stop //= time + 2; ` +
+			`$old{$_} = 1 for @new; $stop //= time + ` + fmt.Sprint(seconds) + `; ` +
 			`my $end = time + 0.02; while (time < $end) { kill "CHLD", $w; usleep 20 } } }' ` +
 			`$(pgrep -f '^pvedaemon worker') >/dev/null 2>&1 </dev/null &)`,
 		"sleep 1",

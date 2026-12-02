@@ -557,7 +557,7 @@ type updateAsyncRequestBody struct {
 // UpdateVM updates a virtual machine and waits for the update to finish.
 func (c *Client) UpdateVM(ctx context.Context, d *UpdateRequestBody) error {
 	// PVE drops the synchronous PUT after 30 seconds while the update carries on. A worker that failed to start
-	// ("got no worker upid") is killed by PVE, so the request can be sent again.
+	// ("got no worker upid") is never run by PVE, so the request can be sent again.
 	op := retry.NewTaskOperation("VM config update",
 		retry.WithRetryIf(func(err error) bool {
 			return retry.IsNoWorkerUPID(err) || strings.Contains(err.Error(), "got timeout")
