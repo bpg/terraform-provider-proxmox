@@ -155,7 +155,7 @@ if err != nil {
         return
     }
 
-    resp.Diagnostics.AddError("Unable to Read SDN VNet", err.Error())
+    resp.Diagnostics.AddError(fmt.Sprintf("Unable to Read SDN VNet %q", state.ID.ValueString()), err.Error())
     return
 }
 
@@ -208,7 +208,7 @@ In a resource Read, call `resp.State.RemoveResource(ctx)` only when the target's
 - **VM lookup:** `GET /cluster/resources?type=vm` can briefly omit a VM created on another node. The SDK VM Read checks `GET /nodes/{node}/qemu/{vmid}/config` on the discovered node, or on the node recorded in state when the list misses the VM.
 - **Bridge lookup:** `GET /nodes/{node}/network` can omit a configured bridge when the caller has neither effective `SDN.Audit` nor `SDN.Use` access for it. This SDN permission filter applies only to `bridge` and `OVSBridge` entries. The object-specific `GET /nodes/{node}/network/{iface}` checks `Sys.Audit` on the node. Translate its HTTP 400 `iface` parameter error `interface does not exist` to `api.ErrResourceDoesNotExist` in the domain client while preserving the original error. See [`DeleteNetworkInterface`](../../proxmox/nodes/network.go) for the existing HTTP 400 check, case-sensitive message match, and `errors.Join` pattern. Preserve other HTTP 400 responses and permission failures as errors.
 
-**Current implementation gap:** `proxmox_network_linux_bridge`, `proxmox_network_linux_vlan`, and `proxmox_network_linux_bond` still remove state when `ListNetworkInterfaces` succeeds but omits the target. The deprecated bridge and VLAN resource names share those Read implementations. The node client does not yet wrap the individual GET. [Issue #3378](https://github.com/bpg/terraform-provider-proxmox/issues/3378) tracks this migration.
+Some objects have no GET of their own and exist only as entries in a list, for example an ACL entry in `GET /access/acl`. For these the list is the only evidence there is: remove the resource from state when the list call succeeds and omits the entry. A failed list call is never evidence of absence, so return a diagnostic and retain the prior state.
 
 ### Datasource Error Handling
 
