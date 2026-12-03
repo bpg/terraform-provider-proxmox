@@ -98,7 +98,7 @@ func (g IDGenerator) NextID(ctx context.Context) (int, error) {
 
 	id, err := retry.NewWithData[*int](
 		retry.OnRetry(func(_ uint, err error) {
-			if strings.Contains(err.Error(), "already exists") && newID != nil {
+			if isIDAlreadyTakenError(err) && newID != nil {
 				// skip ahead: nextid reserves nothing, so lowest free may already be handed out
 				newID, err = g.nextFreeIDAfter(ctx, *newID)
 			}
@@ -170,10 +170,24 @@ func (g IDGenerator) nextFreeIDAfter(ctx context.Context, after int) (*int, erro
 			return free, nil
 		}
 
-		if !strings.Contains(err.Error(), "already exists") {
+		if !isIDAlreadyTakenError(err) {
 			return nil, err
 		}
 	}
+}
+
+func isIDAlreadyTakenError(err error) bool {
+	if err == nil {
+		return false
+	}
+
+	if errors.Is(err, api.ErrResourceAlreadyExists) {
+		return true
+	}
+
+	msg := err.Error()
+
+	return strings.Contains(msg, "already exists") || strings.Contains(msg, "already in use")
 }
 
 func nextSequentialID(seqFName string) (*int, error) {
