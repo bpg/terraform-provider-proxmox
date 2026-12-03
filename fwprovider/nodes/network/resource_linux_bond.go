@@ -432,6 +432,22 @@ func (r *linuxBondResource) read(ctx context.Context, model *linuxBondResourceMo
 	return false
 }
 
+// readConfirmed is read with a list miss confirmed by the interface's own GET.
+func (r *linuxBondResource) readConfirmed(ctx context.Context, model *linuxBondResourceModel, diags *diag.Diagnostics) bool {
+	found := r.read(ctx, model, diags)
+	if found || diags.HasError() {
+		return found
+	}
+
+	return readUnlistedInterface(
+		ctx, r.client.Node(model.NodeName.ValueString()), "Linux Bond", model.Name.ValueString(),
+		func(iface *nodes.NetworkInterfaceListResponseData) error {
+			return model.importFromNetworkInterfaceList(ctx, iface)
+		},
+		diags,
+	)
+}
+
 // Read reads a Linux Bond interface.
 func (r *linuxBondResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var state linuxBondResourceModel
@@ -447,7 +463,7 @@ func (r *linuxBondResource) Read(ctx context.Context, req resource.ReadRequest, 
 		state.Reload = types.BoolValue(true)
 	}
 
-	found := r.read(ctx, &state, &resp.Diagnostics)
+	found := r.readConfirmed(ctx, &state, &resp.Diagnostics)
 
 	if resp.Diagnostics.HasError() {
 		return

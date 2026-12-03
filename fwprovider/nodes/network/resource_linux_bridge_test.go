@@ -12,14 +12,18 @@
 package network_test
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"testing"
 
 	"github.com/brianvoe/gofakeit/v7"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/stretchr/testify/require"
 
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/test"
+	"github.com/bpg/terraform-provider-proxmox/proxmox/access"
+	proxmoxtypes "github.com/bpg/terraform-provider-proxmox/proxmox/types"
 )
 
 func TestAccResourceLinuxBridge(t *testing.T) {
@@ -532,4 +536,114 @@ func TestAccResourceLinuxBridgeCreateRollsBackOnReadMiss(t *testing.T) {
 	})
 
 	requireInterfaceNotStaged(t, te, iface)
+}
+
+func TestAccResourceLinuxBridgeReadListMiss(t *testing.T) {
+	te := test.InitEnvironment(t)
+
+	iface := fmt.Sprintf("vmbr%d", gofakeit.Number(10, 9999))
+
+	testReadListMiss(t, te, readListMissCase{
+		iface:     iface,
+		ifaceType: "bridge",
+		address:   "proxmox_network_linux_bridge.test_list_miss",
+		config: fmt.Sprintf(`
+		resource "proxmox_network_linux_bridge" "test_list_miss" {
+			name           = "%s"
+			node_name      = "{{.NodeName}}"
+			timeout_reload = 60
+		}
+		`, iface),
+	})
+}
+
+// TestAccResourceLinuxBridgeReadLimitedToken reads a bridge with tokens PVE itself hides it from: the node list
+// drops a bridge the caller has neither SDN.Audit nor SDN.Use on, and the bridge's own GET needs Sys.Audit.
+func TestAccResourceLinuxBridgeReadLimitedToken(t *testing.T) {
+	te := test.InitEnvironment(t)
+	ctx := context.Background()
+
+	const address = "proxmox_network_linux_bridge.test_limited_token"
+
+	newToken := func(t *testing.T, aclPath string) string {
+		t.Helper()
+
+		userID := test.SafeResourceName("bridge-ro") + "@pve"
+		tokenName := "limited"
+
+		require.NoError(t, te.AccessClient().CreateUser(ctx, &access.UserCreateRequestBody{ID: userID}))
+
+		t.Cleanup(func() {
+			_ = te.AccessClient().DeleteUserToken(context.Background(), userID, tokenName)
+			_ = te.AccessClient().DeleteUser(context.Background(), userID)
+		})
+
+		token, err := te.AccessClient().CreateUserToken(ctx, userID, tokenName, &access.UserTokenCreateRequestBody{
+			PrivSeparate: proxmoxtypes.CustomBool(true).Pointer(),
+		})
+		require.NoError(t, err)
+
+		if aclPath != "" {
+			require.NoError(t, te.AccessClient().UpdateACL(ctx, &access.ACLUpdateRequestBody{
+				Path:   aclPath,
+				Roles:  []string{"PVEAuditor"},
+				Tokens: []string{userID + "!" + tokenName},
+				Users:  []string{userID},
+			}))
+		}
+
+		return token
+	}
+
+	bridgeConfig := func(iface string) string {
+		return fmt.Sprintf(`
+		resource "proxmox_network_linux_bridge" "test_limited_token" {
+			name           = "%s"
+			node_name      = "{{.NodeName}}"
+			timeout_reload = 60
+		}
+		`, iface)
+	}
+
+	t.Run("token without SDN.Audit keeps the bridge", func(t *testing.T) {
+		iface := fmt.Sprintf("vmbr%d", gofakeit.Number(10, 9999))
+		cleanupLeftoverInterface(t, te, iface)
+
+		// PVEAuditor on /nodes grants Sys.Audit there and nothing under /sdn.
+		token := newToken(t, "/nodes")
+		config := bridgeConfig(iface)
+
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: te.AccProviders,
+			Steps: []resource.TestStep{
+				{Config: te.RenderConfig(config)},
+				{
+					Config: te.RenderConfig(config, test.WithAPITokenValue(token)),
+					Check:  checkResourceInState(address, true),
+				},
+				{Config: te.RenderConfig(config)},
+			},
+		})
+	})
+
+	t.Run("token without Sys.Audit reports the failed lookup", func(t *testing.T) {
+		iface := fmt.Sprintf("vmbr%d", gofakeit.Number(10, 9999))
+		cleanupLeftoverInterface(t, te, iface)
+
+		token := newToken(t, "")
+		config := bridgeConfig(iface)
+
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: te.AccProviders,
+			Steps: []resource.TestStep{
+				{Config: te.RenderConfig(config)},
+				{
+					Config:      te.RenderConfig(config, test.WithAPITokenValue(token)),
+					ExpectError: regexp.MustCompile(`Unable to Read`),
+				},
+				// An empty plan with the admin token shows the failed lookup left the state alone.
+				{Config: te.RenderConfig(config), PlanOnly: true},
+			},
+		})
+	})
 }

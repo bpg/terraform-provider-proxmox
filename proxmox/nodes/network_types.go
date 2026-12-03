@@ -15,6 +15,11 @@ type NetworkInterfaceListResponseBody struct {
 	Data []*NetworkInterfaceListResponseData `json:"data,omitempty"`
 }
 
+// NetworkInterfaceGetResponseBody contains the body from a node network interface get response.
+type NetworkInterfaceGetResponseBody struct {
+	Data *NetworkInterfaceListResponseData `json:"data,omitempty"`
+}
+
 // NetworkInterfaceListResponseData contains the data from a node network interface list response.
 type NetworkInterfaceListResponseData struct {
 	// There seems to be inconsistency in the APIs between certain versions of Proxmox.

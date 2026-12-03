@@ -327,3 +327,30 @@ func TestAccResourceLinuxBondCreateRollsBackOnReadMiss(t *testing.T) {
 
 	requireInterfaceNotStaged(t, te, iface)
 }
+
+func TestAccResourceLinuxBondReadListMiss(t *testing.T) {
+	te := test.InitEnvironment(t)
+
+	slave1 := os.Getenv("PROXMOX_VE_ACC_BOND_SLAVE1")
+	slave2 := os.Getenv("PROXMOX_VE_ACC_BOND_SLAVE2")
+
+	if slave1 == "" || slave2 == "" {
+		t.Skip("skipping: PROXMOX_VE_ACC_BOND_SLAVE1 and PROXMOX_VE_ACC_BOND_SLAVE2 must be set to eth-type interfaces")
+	}
+
+	iface := fmt.Sprintf("bond%d", gofakeit.Number(10, 9999))
+
+	testReadListMiss(t, te, readListMissCase{
+		iface:     iface,
+		ifaceType: "bond",
+		address:   "proxmox_network_linux_bond.test_list_miss",
+		config: fmt.Sprintf(`
+		resource "proxmox_network_linux_bond" "test_list_miss" {
+			name           = "%s"
+			node_name      = "{{.NodeName}}"
+			slaves         = ["%s", "%s"]
+			timeout_reload = 60
+		}
+		`, iface, slave1, slave2),
+	})
+}

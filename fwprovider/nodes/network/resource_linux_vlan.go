@@ -334,6 +334,24 @@ func (r *linuxVLANResource) read(ctx context.Context, model *linuxVLANResourceMo
 	return false
 }
 
+// readConfirmed is read with a list miss confirmed by the interface's own GET.
+func (r *linuxVLANResource) readConfirmed(ctx context.Context, model *linuxVLANResourceModel, diags *diag.Diagnostics) bool {
+	found := r.read(ctx, model, diags)
+	if found || diags.HasError() {
+		return found
+	}
+
+	return readUnlistedInterface(
+		ctx, r.client.Node(model.NodeName.ValueString()), "Linux VLAN", model.Name.ValueString(),
+		func(iface *nodes.NetworkInterfaceListResponseData) error {
+			model.importFromNetworkInterfaceList(iface)
+
+			return nil
+		},
+		diags,
+	)
+}
+
 // Read reads a Linux VLAN interface.
 func (r *linuxVLANResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	// Get current state
@@ -350,7 +368,7 @@ func (r *linuxVLANResource) Read(ctx context.Context, req resource.ReadRequest, 
 		state.Reload = types.BoolValue(true)
 	}
 
-	found := r.read(ctx, &state, &resp.Diagnostics)
+	found := r.readConfirmed(ctx, &state, &resp.Diagnostics)
 
 	if resp.Diagnostics.HasError() {
 		return

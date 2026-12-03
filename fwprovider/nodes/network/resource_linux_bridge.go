@@ -463,6 +463,22 @@ func (r *linuxBridgeResource) read(ctx context.Context, model *linuxBridgeResour
 	return false
 }
 
+// readConfirmed is read with a list miss confirmed by the interface's own GET.
+func (r *linuxBridgeResource) readConfirmed(ctx context.Context, model *linuxBridgeResourceModel, diags *diag.Diagnostics) bool {
+	found := r.read(ctx, model, diags)
+	if found || diags.HasError() {
+		return found
+	}
+
+	return readUnlistedInterface(
+		ctx, r.client.Node(model.NodeName.ValueString()), "Linux Bridge", model.Name.ValueString(),
+		func(iface *nodes.NetworkInterfaceListResponseData) error {
+			return model.importFromNetworkInterfaceList(ctx, iface)
+		},
+		diags,
+	)
+}
+
 // Read reads a Linux Bridge interface.
 func (r *linuxBridgeResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	// Get current state
@@ -479,7 +495,7 @@ func (r *linuxBridgeResource) Read(ctx context.Context, req resource.ReadRequest
 		state.Reload = types.BoolValue(true)
 	}
 
-	found := r.read(ctx, &state, &resp.Diagnostics)
+	found := r.readConfirmed(ctx, &state, &resp.Diagnostics)
 
 	if resp.Diagnostics.HasError() {
 		return

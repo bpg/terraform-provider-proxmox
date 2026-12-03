@@ -52,6 +52,46 @@ func (c *Client) ListNetworkInterfaces(ctx context.Context) ([]*NetworkInterface
 	return resBody.Data, nil
 }
 
+// GetNetworkInterface retrieves a single network interface for a specific node. Unlike the list, it is not filtered
+// by SDN permissions. A missing interface is reported as api.ErrResourceDoesNotExist.
+func (c *Client) GetNetworkInterface(ctx context.Context, iface string) (*NetworkInterfaceListResponseData, error) {
+	resBody := &NetworkInterfaceGetResponseBody{}
+
+	err := c.DoRequest(
+		ctx,
+		http.MethodGet,
+		c.ExpandPath(fmt.Sprintf("network/%s", url.PathEscape(iface))),
+		nil,
+		resBody,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get network interface \"%s\" for node \"%s\": %w",
+			iface, c.NodeName, asInterfaceNotFound(err),
+		)
+	}
+
+	if resBody.Data == nil {
+		return nil, api.ErrNoDataObjectInResponse
+	}
+
+	// PVE keys the interface by the request path and leaves the name out of the body.
+	resBody.Data.Iface = iface
+
+	return resBody.Data, nil
+}
+
+// asInterfaceNotFound marks PVE's missing-interface response as api.ErrResourceDoesNotExist. PVE rejects a missing
+// interface with a 400 parameter error, which the shared matcher only maps for 404/500.
+func asInterfaceNotFound(err error) error {
+	var httpErr *api.HTTPError
+	if errors.As(err, &httpErr) && httpErr.Code == http.StatusBadRequest &&
+		strings.Contains(httpErr.Message, "interface does not exist") {
+		return errors.Join(api.ErrResourceDoesNotExist, err)
+	}
+
+	return err
+}
+
 // CreateNetworkInterface creates a network interface for a specific node.
 func (c *Client) CreateNetworkInterface(ctx context.Context, d *NetworkInterfaceCreateUpdateRequestBody) error {
 	err := c.DoRequest(ctx, http.MethodPost, c.ExpandPath("network"), d, nil)
@@ -150,15 +190,8 @@ func (c *Client) DeleteNetworkInterface(ctx context.Context, iface string) error
 		nil,
 	)
 	if err != nil {
-		// PVE rejects a missing interface with a 400 parameter error, which the shared matcher only maps for 404/500.
-		var httpErr *api.HTTPError
-		if errors.As(err, &httpErr) && httpErr.Code == http.StatusBadRequest &&
-			strings.Contains(httpErr.Message, "interface does not exist") {
-			err = errors.Join(api.ErrResourceDoesNotExist, err)
-		}
-
 		return fmt.Errorf("failed to delete network interface \"%s\" for node \"%s\": %w",
-			iface, c.NodeName, err,
+			iface, c.NodeName, asInterfaceNotFound(err),
 		)
 	}
 
