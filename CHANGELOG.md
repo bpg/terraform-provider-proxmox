@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.125.0](https://github.com/bpg/terraform-provider-proxmox/compare/v0.124.0...v0.125.0) (2026-12-02)
+
+
+### Features
+
+* **vm:** move disks of a running vm without shutting it down ([#3355](https://github.com/bpg/terraform-provider-proxmox/issues/3355)) ([f69db89](https://github.com/bpg/terraform-provider-proxmox/commit/f69db89d1e56b06e5e30be8c52320e2024b303c8))
+
+
+### Bug Fixes
+
+* **lxc:** do not reboot for memory block changes ([3a8cf2d](https://github.com/bpg/terraform-provider-proxmox/commit/3a8cf2dab57ac2902735cd2672251d81c70c220e))
+* **lxc:** keep mount point volume while an update is pending ([#3368](https://github.com/bpg/terraform-provider-proxmox/issues/3368)) ([2db0266](https://github.com/bpg/terraform-provider-proxmox/commit/2db0266277f24dbebbc25f0b364892980f71a917))
+* **lxc:** resize a grown mount point in place ([#3331](https://github.com/bpg/terraform-provider-proxmox/issues/3331)) ([c0fdbbc](https://github.com/bpg/terraform-provider-proxmox/commit/c0fdbbcb67bf77b4ef15bec86493128c3e00e767))
+* **vm:** keep a cloned VM in state when a later create step fails ([#3342](https://github.com/bpg/terraform-provider-proxmox/issues/3342)) ([d8a07f7](https://github.com/bpg/terraform-provider-proxmox/commit/d8a07f732ad8403b7c0071226e271a77ab27d2c9))
+* **vm:** wait for vm updates that take longer than 30 seconds ([#3377](https://github.com/bpg/terraform-provider-proxmox/issues/3377)) ([fb15f31](https://github.com/bpg/terraform-provider-proxmox/commit/fb15f319f1f65196c52f7f4151fed22a3274d927))
+
+
+### Miscellaneous
+
+* **ci:** publish releases as drafts and verify assets first ([#3334](https://github.com/bpg/terraform-provider-proxmox/issues/3334)) ([5644614](https://github.com/bpg/terraform-provider-proxmox/commit/56446144b268a6a29aa32cec4e2eadfa61a0aaa1))
+* **deps:** update image golang (5f1b98f → 6c84d96) ([#3379](https://github.com/bpg/terraform-provider-proxmox/issues/3379)) ([5eb3c5f](https://github.com/bpg/terraform-provider-proxmox/commit/5eb3c5f719f0e0eb7496e0726b7206ffcb85988e))
+* **docs:** document holder container for shared data volumes ([#3344](https://github.com/bpg/terraform-provider-proxmox/issues/3344)) ([14aa26d](https://github.com/bpg/terraform-provider-proxmox/commit/14aa26d81c8895637e1a2eeaae93b57a115a1f4e))
+
 ## [0.124.0](https://github.com/bpg/terraform-provider-proxmox/compare/v0.123.1...v0.124.0) (2026-11-26)
 
 
