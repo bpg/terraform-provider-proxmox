@@ -248,11 +248,11 @@ Use standard Go error inspection:
 
 Retry logic is centralized in the `proxmox/retry/` package, which provides three operation constructors:
 
-| Constructor           | Use Case                                              | Attempts  | Backoff     | Method   |
-| --------------------- | ----------------------------------------------------- | --------- | ----------- | -------- |
-| `NewTaskOperation`    | Async UPID-based tasks (create, clone, delete, start) | 3         | Exponential | `DoTask` |
-| `NewAPICallOperation` | Synchronous blocking API calls (e.g. PUT /config)     | 3         | Exponential | `Do`     |
-| `NewPollOperation`    | Wait-for-condition loops (status, config unlock)      | Unlimited | Fixed (1s)  | `DoPoll` |
+| Constructor           | Use Case                                                                | Attempts  | Backoff     | Method   |
+| --------------------- | ----------------------------------------------------------------------- | --------- | ----------- | -------- |
+| `NewTaskOperation`    | Async UPID-based tasks (create, clone, delete, start, VM config update) | 3         | Exponential | `DoTask` |
+| `NewAPICallOperation` | Synchronous blocking API calls (e.g. container PUT /config)             | 3         | Exponential | `Do`     |
+| `NewPollOperation`    | Wait-for-condition loops (status, config unlock)                        | Unlimited | Fixed (1s)  | `DoPoll` |
 
 Key behaviors of `DoTask`:
 
@@ -262,7 +262,8 @@ Key behaviors of `DoTask`:
   regardless of `WithRetryIf`
 - retry-go v5 honors `Unrecoverable` only in its default `RetryIf`, so `DoTask` checks `IsRecoverable` itself in
   the custom predicate. Any new code that combines `RetryIf` with `Unrecoverable` must do the same
-- `nil` taskID with `nil` error means "already done" (e.g., "already running") — skips the wait
+- `nil` taskID with `nil` error means "already done" (e.g., "already running", or a VM config update that finished
+  inside `background_delay`) — skips the wait
 - `WithAlreadyDoneCheck` means success only on a retry that follows a failed dispatch. On a first attempt, or after a
   dispatch that went through, a matching error is PVE refusing the request (e.g. the VM ID is taken), so it is
   returned without a retry, even when `WithRetryIf` matches it
@@ -272,6 +273,18 @@ Key behaviors of `DoTask`:
   create). It matches the task failure of a retry that follows a failed dispatch, and its predicate must name the
   object, not just "already exists"
 
+VM config update (`UpdateVM`) is a task, not a synchronous call. PVE runs `PUT /config` for a VM inside the HTTP
+request and drops the request after 30 seconds while the update carries on. `POST /config` runs the same update in a
+worker. The provider sends it with `background_delay`, so PVE waits a few seconds for the worker inside the request:
+
+- The worker finishes in that time: PVE returns no task ID and there is nothing to wait for
+- The worker fails in that time: PVE answers with an HTTP error (`failed to update VM <id>: ...`). This is a dispatch
+  error, so `WithRetryIf` decides whether it is retried
+- Otherwise PVE returns the task ID and the provider waits for the task
+
+Do not send the `POST` without `background_delay`. The worker of a quick update then exits during a later request and
+can make that request's own worker start fail with "got no worker upid". Containers have only the synchronous `PUT`.
+
 Common retry predicates:
 
 | Predicate               | Matches                                        |
@@ -279,6 +292,10 @@ Common retry predicates:
 | `IsTransientAPIError`   | HTTP 5xx, "got no worker upid", "got timeout"  |
 | `ErrorContains(substr)` | Error message contains substring               |
 | `IsLockTimeout`         | PVE `lock_file` / `cfs_lock` lock wait timeout |
+| `IsNoWorkerUPID`        | "got no worker upid" (task failed to start)    |
+
+"got no worker upid" means PVE never ran the task's code. Retrying it is safe when the API call writes nothing
+before it starts the task, as with a VM config update or a disk resize. It is not safe for the calls listed below.
 
 Do not retry on:
 
