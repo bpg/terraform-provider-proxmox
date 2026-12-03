@@ -13,10 +13,13 @@ package fwprovider_test
 
 import (
 	"context"
+	"fmt"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 
+	goversion "github.com/hashicorp/go-version"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,6 +30,7 @@ import (
 	"github.com/bpg/terraform-provider-proxmox/proxmox/cluster"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/nodes/vms"
 	proxmoxtypes "github.com/bpg/terraform-provider-proxmox/proxmox/types"
+	"github.com/bpg/terraform-provider-proxmox/proxmox/version"
 	"github.com/bpg/terraform-provider-proxmox/utils"
 )
 
@@ -210,6 +214,72 @@ func TestAccIDGenerator_SequenceSkipsGuestsHiddenFromToken(t *testing.T) {
 	id, err := gen.NextID(ctx)
 	require.NoError(t, err)
 	assert.Greater(t, id, firstID+numBusyIDs)
+}
+
+func TestAccIDGenerator_SequenceSkipsRetiredIDs(t *testing.T) {
+	if utils.GetAnyStringEnv("TF_ACC") == "" {
+		t.Skip("Acceptance tests are disabled")
+	}
+
+	t.Setenv("TMPDIR", t.TempDir())
+
+	te := test.InitEnvironment(t)
+	ctx := context.Background()
+
+	ver, err := (&version.Client{Client: te.Client()}).Version(ctx)
+	require.NoError(t, err)
+
+	if ver.Version.LessThan(goversion.Must(goversion.NewVersion("9.3.0"))) {
+		t.Skipf("next-id unique/enforce needs PVE 9.3+, got %s", ver.Version.String())
+	}
+
+	prev, err := te.ClusterClient().GetOptions(ctx)
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		restore := &cluster.OptionsRequestData{Delete: []string{"next-id"}}
+
+		if prev.NextID != nil {
+			var parts []string
+
+			if prev.NextID.Lower != nil {
+				parts = append(parts, fmt.Sprintf("lower=%d", *prev.NextID.Lower))
+			}
+
+			if prev.NextID.Upper != nil {
+				parts = append(parts, fmt.Sprintf("upper=%d", *prev.NextID.Upper))
+			}
+
+			restore = &cluster.OptionsRequestData{NextID: new(strings.Join(parts, ","))}
+		}
+
+		if err := te.ClusterClient().CreateUpdateOptions(context.Background(), restore); err != nil {
+			t.Logf("cleanup warning: failed to restore next-id options: %v", err)
+		}
+	})
+
+	require.NoError(t, te.ClusterClient().CreateUpdateOptions(ctx, &cluster.OptionsRequestData{
+		NextID: new("enforce=1,unique=1"),
+	}))
+
+	gen := cluster.NewIDGenerator(te.ClusterClient(), cluster.IDGeneratorConfig{RandomIDs: false})
+
+	firstID, err := gen.NextID(ctx)
+	require.NoError(t, err)
+
+	retiredID := firstID + 1
+
+	// PVE records every created ID, so an earlier guest may have retired this one already
+	if _, err = te.ClusterClient().GetNextID(ctx, &retiredID); err == nil {
+		require.NoError(t, te.NodeClient().VM(0).CreateVM(ctx, &vms.CreateRequestBody{VMID: retiredID}).Err())
+		require.NoError(t, te.NodeClient().VM(retiredID).DeleteVM(ctx, true, true).Err())
+	} else {
+		require.ErrorContains(t, err, "was used before")
+	}
+
+	id, err := gen.NextID(ctx)
+	require.NoError(t, err)
+	assert.Greater(t, id, retiredID)
 }
 
 func createBusyVMs(ctx context.Context, t *testing.T, te *test.Environment, ids []int) {
