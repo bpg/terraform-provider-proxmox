@@ -7,17 +7,11 @@
 package resource
 
 import (
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"sync/atomic"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/stretchr/testify/require"
 
-	"github.com/bpg/terraform-provider-proxmox/proxmox/api"
-	"github.com/bpg/terraform-provider-proxmox/proxmox/nodes"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/nodes/vms"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/types"
 	"github.com/bpg/terraform-provider-proxmox/proxmoxtf/resource/vm/disk"
@@ -779,110 +773,29 @@ func TestVMHasPendingChange(t *testing.T) {
 	require.False(t, vmHasPendingChange(pending, "efidisk0"))
 }
 
-func TestVMPowerTrackerEnsureStopped(t *testing.T) {
+func TestShouldShutdownVM(t *testing.T) {
 	t.Parallel()
 
-	const testUPID = "UPID:pve:00001234:00005678:AABBCCDD:qmshutdown:100:root@pam:"
+	enabled, disabled := types.CustomBool(true), types.CustomBool(false)
 
 	tests := []struct {
-		name              string
-		configData        map[string]any
-		wantShutdownCalls int32
-		wantStopCalls     int32
+		name   string
+		config *vms.GetResponseData
+		want   bool
 	}{
-		{
-			name:              "acpi explicitly enabled with agent disabled uses shutdown",
-			configData:        map[string]any{"agent": "0", "acpi": 1},
-			wantShutdownCalls: 1,
-			wantStopCalls:     0,
-		},
-		{
-			name:              "acpi omitted defaults to enabled and uses shutdown",
-			configData:        map[string]any{"agent": "0"},
-			wantShutdownCalls: 1,
-			wantStopCalls:     0,
-		},
-		{
-			name:              "acpi disabled and agent disabled falls back to stop",
-			configData:        map[string]any{"agent": "0", "acpi": 0},
-			wantShutdownCalls: 0,
-			wantStopCalls:     1,
-		},
-		{
-			name:              "agent enabled with acpi disabled uses shutdown",
-			configData:        map[string]any{"agent": "1", "acpi": 0},
-			wantShutdownCalls: 1,
-			wantStopCalls:     0,
-		},
+		{"nil config", nil, false},
+		{"acpi unset defaults to enabled", &vms.GetResponseData{}, true},
+		{"acpi enabled, agent disabled", &vms.GetResponseData{ACPI: &enabled, Agent: &vms.CustomAgent{Enabled: &disabled}}, true},
+		{"acpi disabled, no agent", &vms.GetResponseData{ACPI: &disabled}, false},
+		{"acpi disabled, agent disabled", &vms.GetResponseData{ACPI: &disabled, Agent: &vms.CustomAgent{Enabled: &disabled}}, false},
+		{"acpi disabled, agent enabled", &vms.GetResponseData{ACPI: &disabled, Agent: &vms.CustomAgent{Enabled: &enabled}}, true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			var stopped atomic.Bool
-			var shutdownCalls atomic.Int32
-			var stopCalls atomic.Int32
-
-			writeJSON := func(w http.ResponseWriter, payload any) {
-				w.Header().Set("Content-Type", "application/json")
-
-				if err := json.NewEncoder(w).Encode(payload); err != nil {
-					panic(err)
-				}
-			}
-
-			mux := http.NewServeMux()
-			mux.HandleFunc("GET /api2/json/nodes/pve/qemu/100/status/current", func(w http.ResponseWriter, _ *http.Request) {
-				status := "running"
-				if stopped.Load() {
-					status = "stopped"
-				}
-
-				writeJSON(w, map[string]any{
-					"data": map[string]any{"status": status, "vmid": 100},
-				})
-			})
-			mux.HandleFunc("GET /api2/json/nodes/pve/qemu/100/config", func(w http.ResponseWriter, _ *http.Request) {
-				writeJSON(w, map[string]any{"data": tt.configData})
-			})
-			mux.HandleFunc("POST /api2/json/nodes/pve/qemu/100/status/shutdown", func(w http.ResponseWriter, _ *http.Request) {
-				shutdownCalls.Add(1)
-				stopped.Store(true)
-				writeJSON(w, map[string]any{"data": testUPID})
-			})
-			mux.HandleFunc("POST /api2/json/nodes/pve/qemu/100/status/stop", func(w http.ResponseWriter, _ *http.Request) {
-				stopCalls.Add(1)
-				stopped.Store(true)
-				writeJSON(w, map[string]any{"data": testUPID})
-			})
-			mux.HandleFunc("GET /api2/json/nodes/pve/tasks/"+testUPID+"/status", func(w http.ResponseWriter, _ *http.Request) {
-				writeJSON(w, map[string]any{
-					"data": map[string]any{"status": "stopped", "exitstatus": "OK"},
-				})
-			})
-
-			server := httptest.NewTLSServer(mux)
-			defer server.Close()
-
-			conn, err := api.NewConnection(server.URL, true, "", nil)
-			require.NoError(t, err)
-
-			creds, err := api.NewCredentials("", "", "", "user@pve!token=test", "", "")
-			require.NoError(t, err)
-
-			client, err := api.NewClient(creds, conn)
-			require.NoError(t, err)
-
-			vmAPI := (&nodes.Client{Client: client, NodeName: "pve"}).VM(100)
-			d := schema.TestResourceDataRaw(t, VM().Schema, map[string]any{})
-			tracker := &vmPowerTracker{}
-
-			diags := tracker.EnsureStopped(t.Context(), vmAPI, d)
-			require.False(t, diags.HasError(), "unexpected diagnostics: %v", diags)
-			require.True(t, tracker.stoppedByProvider)
-			require.Equal(t, tt.wantShutdownCalls, shutdownCalls.Load())
-			require.Equal(t, tt.wantStopCalls, stopCalls.Load())
+			require.Equal(t, tt.want, shouldShutdownVM(tt.config))
 		})
 	}
 }

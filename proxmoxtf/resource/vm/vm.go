@@ -2024,6 +2024,9 @@ func vmStart(ctx context.Context, vmAPI *vms.Client, d *schema.ResourceData) dia
 	return append(diags, diag.FromErr(vmAPI.WaitForVMStatus(ctx, "running"))...)
 }
 
+// shutdownForceStopGrace is how long PVE may take to kill a VM that did not shut down within the shutdown timeout.
+const shutdownForceStopGrace = 30 * time.Second
+
 // Shutdown the VM, then wait for it to actually shut down (it may not be shut down immediately if
 // running in HA mode).
 func vmShutdown(ctx context.Context, vmAPI *vms.Client, d *schema.ResourceData) diag.Diagnostics {
@@ -2032,7 +2035,8 @@ func vmShutdown(ctx context.Context, vmAPI *vms.Client, d *schema.ResourceData) 
 	forceStop := types.CustomBool(true)
 	shutdownTimeoutSec := d.Get(mkTimeoutShutdownVM).(int)
 
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(shutdownTimeoutSec)*time.Second)
+	// PVE force-stops the VM only after its own timeout runs out, so wait a bit longer than that
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(shutdownTimeoutSec)*time.Second+shutdownForceStopGrace)
 	defer cancel()
 
 	diags := sdkresource.TaskResultDiags(vmAPI.ShutdownVM(ctx, &vms.ShutdownRequestBody{
@@ -2081,12 +2085,12 @@ func (t *vmPowerTracker) EnsureStopped(ctx context.Context, vmAPI *vms.Client, d
 		return nil
 	}
 
-	gracefulShutdown, diags := canGracefullyShutdown(ctx, vmAPI)
+	agentEnabled, diags := isAgentEnabled(ctx, vmAPI)
 	if diags.HasError() {
 		return diags
 	}
 
-	if gracefulShutdown {
+	if agentEnabled {
 		diags = append(diags, vmShutdown(ctx, vmAPI, d)...)
 		if diags.HasError() {
 			return diags
@@ -7662,12 +7666,10 @@ func vmDelete(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnosti
 		timeout = shutdownTimeout
 	}
 
-	power := &vmPowerTracker{}
-
 	// reset the default timeout for the delete operation
 	ctx = context.WithoutCancel(ctx)
 
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second+shutdownForceStopGrace)
 	defer cancel()
 
 	config := m.(proxmoxtf.ProviderConfiguration)
@@ -7712,7 +7714,19 @@ func vmDelete(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnosti
 				return e
 			}
 		} else {
-			if diags := power.EnsureStopped(ctx, vmAPI, d); diags.HasError() {
+			gracefulShutdown, diags := canGracefullyShutdown(ctx, vmAPI)
+			if diags.HasError() {
+				return diags
+			}
+
+			// a guest without the agent can still answer ACPI; stop_on_destroy is the way out when it does not
+			if gracefulShutdown {
+				diags = vmShutdown(ctx, vmAPI, d)
+			} else {
+				diags = vmStop(ctx, vmAPI, d)
+			}
+
+			if diags.HasError() {
 				return diags
 			}
 		}
