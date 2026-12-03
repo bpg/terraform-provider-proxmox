@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.125.1](https://github.com/bpg/terraform-provider-proxmox/compare/v0.125.0...v0.125.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **core:** skip taken vm ids reported with pve 9.3 wording ([#3384](https://github.com/bpg/terraform-provider-proxmox/issues/3384)) ([ba63f03](https://github.com/bpg/terraform-provider-proxmox/commit/ba63f03045f2653f356a125300e2df45389c9b91))
+* **vm:** attempt shutdown when acpi is enabled ([#3374](https://github.com/bpg/terraform-provider-proxmox/issues/3374)) ([c285fc4](https://github.com/bpg/terraform-provider-proxmox/commit/c285fc4a5a40ff4c24d190539a2fbcd22610c81f))
+
+
+### Miscellaneous
+
+* **docs:** confirm resource absence before removing state ([#3376](https://github.com/bpg/terraform-provider-proxmox/issues/3376)) ([3ea0267](https://github.com/bpg/terraform-provider-proxmox/commit/3ea02679482c99649cd4c1b193c4679a83df8629))
+* **docs:** record vm update retry rules in adr-005 ([#3381](https://github.com/bpg/terraform-provider-proxmox/issues/3381)) ([76b7e89](https://github.com/bpg/terraform-provider-proxmox/commit/76b7e89f63acbf3b4fc087784ba077f65907f4e7))
+
 ## [0.125.0](https://github.com/bpg/terraform-provider-proxmox/compare/v0.124.0...v0.125.0) (2026-12-02)
 
 
