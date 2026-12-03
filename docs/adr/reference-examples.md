@@ -207,7 +207,7 @@ func (r *Resource) Read(ctx context.Context, req resource.ReadRequest, resp *res
 }
 ```
 
-The critical pattern: when the API returns `api.ErrResourceDoesNotExist`, call `resp.State.RemoveResource(ctx)` to tell Terraform the resource was deleted outside of Terraform. This triggers a plan to recreate it.
+The critical pattern: when the API returns `api.ErrResourceDoesNotExist`, call `resp.State.RemoveResource(ctx)` to tell Terraform the resource was deleted outside of Terraform. This triggers a plan to recreate it. The error must come from the resource's own GET endpoint; a miss from a list or search endpoint is not proof that the resource is gone. See [ADR-005](005-error-handling.md#confirming-resource-absence).
 
 ### Update (with CheckDelete for optional fields)
 
@@ -985,7 +985,7 @@ Use this checklist for the minimum viable implementation. All items must be comp
 - [ ] `Configure` with nil guard and `config.Resource` type assertion
 - [ ] `Schema` with descriptions on all attributes, validators on constrained fields, and `RequiresReplace()` on immutable fields
 - [ ] Create: plan → toAPI() (or toAPICreate()) → API call → **read back from API** → set state
-- [ ] `Read`: handle `api.ErrResourceDoesNotExist` with `RemoveResource`
+- [ ] `Read`: handle `api.ErrResourceDoesNotExist` from the resource's own GET with `RemoveResource` (see [ADR-005](005-error-handling.md#confirming-resource-absence))
 - [ ] `Update`: `CheckDelete` for every optional field, then update + **read back** → set state
 - [ ] `Delete`: ignore `api.ErrResourceDoesNotExist`
 - [ ] `ImportState`: implemented (simple or composite ID parsing)

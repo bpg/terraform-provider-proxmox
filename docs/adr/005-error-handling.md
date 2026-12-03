@@ -143,14 +143,25 @@ func (c *Client) GetZone(ctx context.Context, id string) (*ZoneData, error) {
 
 Resources check sentinel errors to determine behavior, then convert remaining errors to Terraform diagnostics:
 
-**Read — remove from state when resource is gone:**
+**Read — remove from state after confirming resource absence:**
+
+Use the resource's own GET endpoint to check whether it exists. See [Confirming Resource Absence](#confirming-resource-absence) for cases where a list lookup is inconclusive.
 
 ```go
-if errors.Is(err, api.ErrResourceDoesNotExist) {
-    resp.State.RemoveResource(ctx)
+data, err := r.client.SDNVnets(state.ID.ValueString()).GetVnet(ctx)
+if err != nil {
+    if errors.Is(err, api.ErrResourceDoesNotExist) {
+        resp.State.RemoveResource(ctx)
+        return
+    }
+
+    resp.Diagnostics.AddError(fmt.Sprintf("Unable to Read SDN VNet %q", state.ID.ValueString()), err.Error())
     return
 }
-resp.Diagnostics.AddError("Unable to Read SDN VNet", err.Error())
+
+readModel := &model{}
+readModel.fromAPI(state.ID.ValueString(), data)
+resp.Diagnostics.Append(resp.State.Set(ctx, readModel)...)
 ```
 
 **Delete — ignore already-gone resources:**
@@ -190,15 +201,24 @@ resp.State.Set(ctx, &plan)
 
 If `State.Set` fails (e.g., due to a type mismatch between the model struct and the schema), the error will be silently lost. Terraform will report success while the state is incomplete or corrupted.
 
+### Confirming Resource Absence
+
+In a resource Read, call `resp.State.RemoveResource(ctx)` only when the target's own GET returns an error that matches `api.ErrResourceDoesNotExist`. Use list, search, and cluster-wide endpoints to locate objects. A missing list entry is inconclusive because permissions can hide objects and cluster data can lag. If the object-specific lookup fails for another reason, return a diagnostic and retain the prior state.
+
+- **VM lookup:** `GET /cluster/resources?type=vm` can briefly omit a VM created on another node. The SDK VM Read checks `GET /nodes/{node}/qemu/{vmid}/config` on the discovered node, or on the node recorded in state when the list misses the VM.
+- **Bridge lookup:** `GET /nodes/{node}/network` can omit a configured bridge when the caller has neither effective `SDN.Audit` nor `SDN.Use` access for it. This SDN permission filter applies only to `bridge` and `OVSBridge` entries. The object-specific `GET /nodes/{node}/network/{iface}` checks `Sys.Audit` on the node. Translate its HTTP 400 `iface` parameter error `interface does not exist` to `api.ErrResourceDoesNotExist` in the domain client while preserving the original error. See [`DeleteNetworkInterface`](../../proxmox/nodes/network.go) for the existing HTTP 400 check, case-sensitive message match, and `errors.Join` pattern. Preserve other HTTP 400 responses and permission failures as errors.
+
+Some objects have no GET of their own and exist only as entries in a list, for example an ACL entry in `GET /access/acl`. For these the list is the only evidence there is: remove the resource from state when the list call succeeds and omits the entry. A failed list call is never evidence of absence, so return a diagnostic and retain the prior state.
+
 ### Datasource Error Handling
 
 Datasources differ from resources in their error handling for not-found scenarios:
 
-| Scenario         | Resource Behavior                                      | Datasource Behavior                                                            |
-| ---------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| Target not found | `resp.State.RemoveResource(ctx)` (triggers recreation) | `resp.Diagnostics.AddError("[Resource] Not Found", ...)` (configuration error) |
-| Read source      | `req.State.Get(ctx, &state)`                           | `req.Config.Get(ctx, &config)`                                                 |
-| Configure type   | `config.Resource`                                      | `config.DataSource`                                                            |
+| Scenario         | Resource Behavior                                                                         | Datasource Behavior                                                            |
+| ---------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Target not found | `resp.State.RemoveResource(ctx)` after [confirming absence](#confirming-resource-absence) | `resp.Diagnostics.AddError("[Resource] Not Found", ...)` (configuration error) |
+| Read source      | `req.State.Get(ctx, &state)`                                                              | `req.Config.Get(ctx, &config)`                                                 |
+| Configure type   | `config.Resource`                                                                         | `config.DataSource`                                                            |
 
 **A datasource must never call `resp.State.RemoveResource(ctx)`.** If the queried resource does not exist, this is a configuration error — the user specified an invalid ID. Return an error diagnostic instead:
 
@@ -314,7 +334,8 @@ Do not retry on:
 - Returning errors from Delete when the resource is already gone — check `errors.Is(err, api.ErrResourceDoesNotExist)` first.
 - Using `"Error"`, `"Failed to"`, or `"Could not"` prefixes in new code — use `"Unable to [Action] [Resource]"`.
 - Wrapping errors with `fmt.Errorf("...: %v", err)` instead of `%w` — breaks error chain inspection.
-- Forgetting `resp.State.RemoveResource(ctx)` in Read when the resource no longer exists.
+- Forgetting `resp.State.RemoveResource(ctx)` in Read after the resource's own GET confirms absence. See [Confirming Resource Absence](#confirming-resource-absence).
+- Removing a resource from state after a miss from a list, search, or cluster-wide endpoint. Check the resource's own GET endpoint first. See [Confirming Resource Absence](#confirming-resource-absence).
 - Using `IsTransientAPIError` alone as a delete retry predicate — it will retry on `ErrResourceDoesNotExist` when it arrives via HTTP 500. Always combine with `!errors.Is(err, api.ErrResourceDoesNotExist)`. See [Retry Policies](#retry-policies).
 - Saving `plan` directly to state after Create (`resp.State.Set(ctx, &plan)`) — always read back from the API. See [Read-Back After Create and Update](#read-back-after-create-and-update).
 - Using bare `resp.State.Set()` without wrapping in `resp.Diagnostics.Append()` — silently discards state serialization errors. See [State Set Error Propagation](#state-set-error-propagation).
