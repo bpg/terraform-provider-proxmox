@@ -37,6 +37,16 @@ This guide documents breaking changes across provider versions and the recommend
 
 -> **Tip:** Upgrade one minor version at a time when crossing multiple breaking changes. This makes it easier to isolate issues.
 
+## v0.126.0
+
+### Node firewall `tcpflags` defaults to `false`
+
+`proxmox_node_firewall` (or `proxmox_virtual_environment_node_firewall`) has a new `tcpflags` attribute, the host option that filters illegal combinations of TCP flags. Like the resource's other options it defaults to the Proxmox VE default, `false`, and destroying the resource now removes it from the node's firewall options. Before, the provider never sent or read `tcpflags`, so a value set in the web UI or with `pvesh` was left alone.
+
+After upgrading, a node firewall that does not set `tcpflags` and whose node has `tcpflags: 1` plans an update to `tcpflags = false`, which turns the filter off. Other node firewalls show no change.
+
+**Action required:** To keep the filter on, set `tcpflags = true` before applying.
+
 ## v0.125.2
 
 ### Refresh of a bridge missing from the interface list needs `Sys.Audit`
