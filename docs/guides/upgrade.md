@@ -37,7 +37,7 @@ This guide documents breaking changes across provider versions and the recommend
 
 -> **Tip:** Upgrade one minor version at a time when crossing multiple breaking changes. This makes it easier to isolate issues.
 
-## v0.125.2
+## v0.126.0
 
 ### Refresh of a network interface missing from the list needs `Sys.Audit`
 
