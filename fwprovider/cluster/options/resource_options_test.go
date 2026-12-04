@@ -12,20 +12,36 @@
 package options_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
+	goversion "github.com/hashicorp/go-version"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	"github.com/stretchr/testify/require"
 
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/test"
+	"github.com/bpg/terraform-provider-proxmox/proxmox/cluster"
+	"github.com/bpg/terraform-provider-proxmox/proxmox/version"
+	"github.com/bpg/terraform-provider-proxmox/utils"
 )
 
 const accTestClusterOptionsName = "proxmox_cluster_options.test_options"
 
 func TestAccResourceClusterOptions(t *testing.T) {
+	if utils.GetAnyStringEnv("TF_ACC") == "" {
+		t.Skip("Acceptance tests are disabled")
+	}
+
 	t.Parallel()
 
 	te := test.InitEnvironment(t)
+
+	// Steps that set next-id unique or enforce need PVE 9.3+ (pve-cluster 9.1.10+). PreConfig runs before SkipFunc, so
+	// PreConfig must check this too.
+	skipNextIDFlags := !supportsNextIDFlags(t, te)
+	skipNextIDFlagsFunc := func() (bool, error) { return skipNextIDFlags, nil }
 
 	resource.Test(
 		t, resource.TestCase{
@@ -57,6 +73,94 @@ func TestAccResourceClusterOptions(t *testing.T) {
 				{
 					Config: testAccResourceClusterOptionsUpdatedConfig(),
 					Check:  testAccResourceClusterOptionsUpdatedCheck(),
+				},
+				// next-id unique and enforce. The two are never enabled together and the range stays wide, so guests
+				// created by tests running in parallel are not rejected.
+				{
+					SkipFunc: skipNextIDFlagsFunc,
+					Config:   testAccResourceClusterOptionsNextIDConfig("pl", "unique = true"),
+					Check: resource.ComposeTestCheckFunc(
+						resource.TestCheckResourceAttr(accTestClusterOptionsName, "next_id.unique", "true"),
+						resource.TestCheckNoResourceAttr(accTestClusterOptionsName, "next_id.enforce"),
+						testAccCheckClusterOptionsNextIDFlags(te, new(true), nil),
+					),
+				},
+				// Changing an unrelated option must not drop unique from the next-id property string
+				{
+					SkipFunc: skipNextIDFlagsFunc,
+					Config:   testAccResourceClusterOptionsNextIDConfig("de", "unique = true"),
+					Check: resource.ComposeTestCheckFunc(
+						resource.TestCheckResourceAttr(accTestClusterOptionsName, "keyboard", "de"),
+						testAccCheckClusterOptionsNextIDFlags(te, new(true), nil),
+					),
+				},
+				{
+					SkipFunc: skipNextIDFlagsFunc,
+					Config:   testAccResourceClusterOptionsNextIDConfig("de", "unique = false\n enforce = true"),
+					Check: resource.ComposeTestCheckFunc(
+						resource.TestCheckResourceAttr(accTestClusterOptionsName, "next_id.unique", "false"),
+						resource.TestCheckResourceAttr(accTestClusterOptionsName, "next_id.enforce", "true"),
+						testAccCheckClusterOptionsNextIDFlags(te, new(false), new(true)),
+					),
+				},
+				{
+					SkipFunc:          skipNextIDFlagsFunc,
+					ResourceName:      accTestClusterOptionsName,
+					ImportState:       true,
+					ImportStateVerify: true,
+				},
+				// unique set outside Terraform must be read back, and show up as drift
+				{
+					SkipFunc: skipNextIDFlagsFunc,
+					PreConfig: func() {
+						if skipNextIDFlags {
+							return
+						}
+
+						err := te.ClusterClient().CreateUpdateOptions(t.Context(), &cluster.OptionsRequestData{
+							NextID: new("lower=100,upper=999999999,unique=1"),
+						})
+						require.NoError(t, err)
+					},
+					RefreshState:       true,
+					ExpectNonEmptyPlan: true,
+					Check: resource.ComposeTestCheckFunc(
+						resource.TestCheckResourceAttr(accTestClusterOptionsName, "next_id.unique", "true"),
+						resource.TestCheckNoResourceAttr(accTestClusterOptionsName, "next_id.enforce"),
+					),
+				},
+				// Applying a configuration that leaves unique unset removes it
+				{
+					SkipFunc: skipNextIDFlagsFunc,
+					Config:   testAccResourceClusterOptionsNextIDConfig("de", ""),
+					Check: resource.ComposeTestCheckFunc(
+						resource.TestCheckNoResourceAttr(accTestClusterOptionsName, "next_id.unique"),
+						resource.TestCheckNoResourceAttr(accTestClusterOptionsName, "next_id.enforce"),
+						testAccCheckClusterOptionsNextIDFlags(te, nil, nil),
+					),
+				},
+				// unique without a range; Proxmox VE must not report default boundaries back
+				{
+					SkipFunc: skipNextIDFlagsFunc,
+					Config: `
+  resource "proxmox_cluster_options" "test_options" {
+    next_id = {
+      unique = true
+    }
+  }
+	`,
+					Check: resource.ComposeTestCheckFunc(
+						resource.TestCheckResourceAttr(accTestClusterOptionsName, "next_id.unique", "true"),
+						resource.TestCheckNoResourceAttr(accTestClusterOptionsName, "next_id.lower"),
+						resource.TestCheckNoResourceAttr(accTestClusterOptionsName, "next_id.upper"),
+						testAccCheckClusterOptionsNextIDFlags(te, new(true), nil),
+					),
+				},
+				{
+					SkipFunc:          skipNextIDFlagsFunc,
+					ResourceName:      accTestClusterOptionsName,
+					ImportState:       true,
+					ImportStateVerify: true,
 				},
 			},
 		},
@@ -221,4 +325,62 @@ func testAccResourceClusterOptionsUpdatedCheck() resource.TestCheckFunc {
 		resource.TestCheckNoResourceAttr(accTestClusterOptionsName, "keyboard"),
 		resource.TestCheckNoResourceAttr(accTestClusterOptionsName, "max_workers"),
 	)
+}
+
+func testAccResourceClusterOptionsNextIDConfig(keyboard, nextIDFlags string) string {
+	return fmt.Sprintf(`
+  resource "proxmox_cluster_options" "test_options" {
+    keyboard = %q
+    next_id = {
+      lower = 100
+      upper = 999999999
+      %s
+    }
+  }
+	`, keyboard, nextIDFlags)
+}
+
+// supportsNextIDFlags reports whether the Proxmox VE under test knows the next-id unique and enforce subproperties.
+func supportsNextIDFlags(t *testing.T, te *test.Environment) bool {
+	t.Helper()
+
+	ver, err := (&version.Client{Client: te.Client()}).Version(t.Context())
+	require.NoError(t, err)
+
+	return !ver.Version.LessThan(goversion.Must(goversion.NewVersion("9.3.0")))
+}
+
+// testAccCheckClusterOptionsNextIDFlags checks the next-id flags stored by Proxmox VE, independently of Terraform
+// state. A nil expectation means the flag must be absent from the property string.
+func testAccCheckClusterOptionsNextIDFlags(te *test.Environment, wantUnique, wantEnforce *bool) resource.TestCheckFunc {
+	return func(_ *terraform.State) error {
+		opts, err := te.ClusterClient().GetOptions(context.Background())
+		if err != nil {
+			return fmt.Errorf("failed to get cluster options: %w", err)
+		}
+
+		if opts.NextID == nil {
+			return fmt.Errorf("next-id is not set")
+		}
+
+		for _, flag := range []struct {
+			name string
+			got  *bool
+			want *bool
+		}{
+			{"unique", opts.NextID.Unique.PointerBool(), wantUnique},
+			{"enforce", opts.NextID.Enforce.PointerBool(), wantEnforce},
+		} {
+			switch {
+			case flag.want == nil && flag.got != nil:
+				return fmt.Errorf("next-id %s: expected absent, got %t", flag.name, *flag.got)
+			case flag.want != nil && flag.got == nil:
+				return fmt.Errorf("next-id %s: expected %t, got absent", flag.name, *flag.want)
+			case flag.want != nil && *flag.want != *flag.got:
+				return fmt.Errorf("next-id %s: expected %t, got %t", flag.name, *flag.want, *flag.got)
+			}
+		}
+
+		return nil
+	}
 }

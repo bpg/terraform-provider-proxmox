@@ -174,9 +174,27 @@ func (r *clusterOptionsResource) Schema(
 							int64validator.AtMost(ClusterOptionsNextIDLowerMaximum),
 						},
 					},
+					"unique": schema.BoolAttribute{
+						Description: "Only suggest guest IDs that are neither currently in use nor have previously been used. " +
+							"Requires Proxmox VE 9.3+.",
+						Optional: true,
+					},
+					"enforce": schema.BoolAttribute{
+						Description: "Reject IDs for new guests outside of the configured lower and upper boundaries and, " +
+							"with unique, IDs that were used before. Only boundaries that are set are enforced; lower is " +
+							"inclusive and upper exclusive. With unique, a guest with a fixed ID cannot be created again " +
+							"after it is destroyed, including when Terraform replaces it. Requires Proxmox VE 9.3+.",
+						MarkdownDescription: "Reject IDs for new guests outside of the configured `lower` and `upper` " +
+							"boundaries and, with `unique`, IDs that were used before. Only boundaries that are set are " +
+							"enforced; `lower` is inclusive and `upper` exclusive. With `unique`, a guest with a fixed ID " +
+							"cannot be created again after it is destroyed, including when Terraform replaces it. " +
+							"Requires Proxmox VE 9.3+.",
+						Optional: true,
+					},
 				},
-				Description: "The ranges for the next free VM ID auto-selection pool.",
-				Optional:    true,
+				Description: "The range for the next free VM ID auto-selection pool, and whether new guest IDs must be " +
+					"unique or within that range.",
+				Optional: true,
 			},
 			"notify": schema.SingleNestedAttribute{
 				Attributes: map[string]schema.Attribute{
