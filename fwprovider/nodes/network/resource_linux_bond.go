@@ -194,8 +194,11 @@ func (r *linuxBondResource) Schema(
 	resp *resource.SchemaResponse,
 ) {
 	resp.Schema = schema.Schema{
-		Description:         "Manages a Linux Bond network interface in a Proxmox VE node.",
-		MarkdownDescription: "Manages a Linux Bond network interface in a Proxmox VE node.",
+		Description: "Manages a Linux Bond network interface in a Proxmox VE node.",
+		MarkdownDescription: "Manages a Linux Bond network interface in a Proxmox VE node.\n\n" +
+			"-> When a refresh does not find the interface in the node's interface list, the provider looks it up with " +
+			"`GET /nodes/{node}/network/{iface}` before removing it from state. That call needs `Sys.Audit` on `/nodes/{node}`; " +
+			"without it the refresh fails with \"Unable to Read\".",
 		Attributes: map[string]schema.Attribute{
 			// Base attributes
 			"id": attribute.ResourceID("A unique identifier with format `<node name>:<iface>`"),
