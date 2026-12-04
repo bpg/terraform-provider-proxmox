@@ -22,7 +22,6 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -34,7 +33,6 @@ import (
 
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/test"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/api"
-	"github.com/bpg/terraform-provider-proxmox/proxmox/nodes"
 	"github.com/bpg/terraform-provider-proxmox/utils"
 )
 
@@ -115,8 +113,8 @@ func checkStagedDestroy(te *test.Environment) resource.TestCheckFunc {
 	)
 }
 
-// interfaceReadProxy fronts the real PVE endpoint and rewrites what the provider reads about one interface. PVE
-// only hides bridges from the list, and only by permission, so VLAN and bond tests need the proxy to see a list miss.
+// interfaceReadProxy fronts the real PVE endpoint and rewrites what the provider reads about one interface, so a
+// test can switch a list miss and a denied lookup on and off between steps.
 type interfaceReadProxy struct {
 	url string
 	// dropFromList removes the interface from every node interface list response, which is what a
@@ -246,14 +244,6 @@ func cleanupLeftoverInterface(t *testing.T, te *test.Environment, iface string) 
 	})
 }
 
-// readListMissCase describes one interface resource for the shared list-miss Read scenarios.
-type readListMissCase struct {
-	iface     string
-	ifaceType string
-	address   string
-	config    string
-}
-
 func checkResourceInState(address string, want bool) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		if _, got := s.RootModule().Resources[address]; got != want {
@@ -262,105 +252,6 @@ func checkResourceInState(address string, want bool) resource.TestCheckFunc {
 
 		return nil
 	}
-}
-
-// testReadListMiss runs the Read outcomes for an interface the node list omits: the interface's own GET reads it,
-// the GET fails, and the GET confirms the interface is gone.
-func testReadListMiss(t *testing.T, te *test.Environment, c readListMissCase) {
-	t.Helper()
-
-	const comment = "changed out of band"
-
-	t.Run("lookup reads the interface", func(t *testing.T) {
-		cleanupLeftoverInterface(t, te, c.iface)
-
-		proxy := newInterfaceReadProxy(t, c.iface)
-		config := te.RenderConfig(c.config, test.WithInsecureEndpoint(proxy.url))
-
-		resource.Test(t, resource.TestCase{
-			ProtoV6ProviderFactories: te.AccProviders,
-			Steps: []resource.TestStep{
-				{Config: config},
-				{
-					PreConfig:    func() { proxy.dropFromList.Store(true) },
-					RefreshState: true,
-					Check:        checkResourceInState(c.address, true),
-				},
-				{
-					// The refresh must come from the GET body, or drift on a hidden interface goes unnoticed.
-					PreConfig: func() {
-						err := te.NodeClient().UpdateNetworkInterface(context.Background(), c.iface,
-							&nodes.NetworkInterfaceCreateUpdateRequestBody{
-								Iface:    c.iface,
-								Type:     c.ifaceType,
-								Comments: new(comment),
-							})
-						require.NoError(t, err)
-					},
-					RefreshState:       true,
-					ExpectNonEmptyPlan: true,
-					Check:              resource.TestCheckResourceAttr(c.address, "comment", comment),
-				},
-				{
-					PreConfig: func() { proxy.dropFromList.Store(false) },
-					Config:    config,
-					Check:     resource.TestCheckNoResourceAttr(c.address, "comment"),
-				},
-			},
-		})
-	})
-
-	t.Run("lookup fails", func(t *testing.T) {
-		cleanupLeftoverInterface(t, te, c.iface)
-
-		proxy := newInterfaceReadProxy(t, c.iface)
-		config := te.RenderConfig(c.config, test.WithInsecureEndpoint(proxy.url))
-
-		resource.Test(t, resource.TestCase{
-			ProtoV6ProviderFactories: te.AccProviders,
-			Steps: []resource.TestStep{
-				{Config: config},
-				{
-					PreConfig: func() {
-						proxy.dropFromList.Store(true)
-						proxy.denyLookup.Store(true)
-					},
-					RefreshState: true,
-					ExpectError:  regexp.MustCompile(`Unable to Read`),
-				},
-				{
-					PreConfig: func() {
-						proxy.dropFromList.Store(false)
-						proxy.denyLookup.Store(false)
-					},
-					RefreshState: true,
-					Check:        checkResourceInState(c.address, true),
-				},
-			},
-		})
-	})
-
-	t.Run("lookup confirms absence", func(t *testing.T) {
-		cleanupLeftoverInterface(t, te, c.iface)
-
-		resource.Test(t, resource.TestCase{
-			ProtoV6ProviderFactories: te.AccProviders,
-			Steps: []resource.TestStep{
-				{Config: te.RenderConfig(c.config)},
-				{
-					PreConfig: func() {
-						ctx := context.Background()
-
-						require.NoError(t, te.NodeClient().DeleteNetworkInterface(ctx, c.iface))
-						require.NoError(t, te.NodeClient().ReloadNetworkConfiguration(ctx))
-					},
-					RefreshState:       true,
-					ExpectNonEmptyPlan: true,
-					Check:              checkResourceInState(c.address, false),
-				},
-			},
-		})
-	})
 }
 
 // cleanupStagedInterface removes the interface through the real endpoint if a failed create left it staged, then

@@ -312,27 +312,3 @@ func TestAccResourceLinuxVLANCreateRollsBackOnReadMiss(t *testing.T) {
 
 	requireInterfaceNotStaged(t, te, iface)
 }
-
-func TestAccResourceLinuxVLANReadListMiss(t *testing.T) {
-	te := test.InitEnvironment(t)
-
-	parent := os.Getenv("PROXMOX_VE_ACC_IFACE_NAME")
-	if parent == "" {
-		parent = "ens18"
-	}
-
-	iface := fmt.Sprintf("%s.%d", parent, gofakeit.Number(10, 4094))
-
-	testReadListMiss(t, te, readListMissCase{
-		iface:     iface,
-		ifaceType: "vlan",
-		address:   "proxmox_network_linux_vlan.test_list_miss",
-		config: fmt.Sprintf(`
-		resource "proxmox_network_linux_vlan" "test_list_miss" {
-			name           = "%s"
-			node_name      = "{{.NodeName}}"
-			timeout_reload = 60
-		}
-		`, iface),
-	})
-}

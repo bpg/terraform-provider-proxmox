@@ -23,6 +23,7 @@ import (
 
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/test"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/access"
+	"github.com/bpg/terraform-provider-proxmox/proxmox/nodes"
 	proxmoxtypes "github.com/bpg/terraform-provider-proxmox/proxmox/types"
 )
 
@@ -538,22 +539,113 @@ func TestAccResourceLinuxBridgeCreateRollsBackOnReadMiss(t *testing.T) {
 	requireInterfaceNotStaged(t, te, iface)
 }
 
+// TestAccResourceLinuxBridgeReadListMiss runs the Read outcomes for a bridge the node list omits: the bridge's own
+// GET reads it, the GET fails, and the GET confirms the bridge is gone.
 func TestAccResourceLinuxBridgeReadListMiss(t *testing.T) {
 	te := test.InitEnvironment(t)
 
-	iface := fmt.Sprintf("vmbr%d", gofakeit.Number(10, 9999))
+	const address = "proxmox_network_linux_bridge.test_list_miss"
 
-	testReadListMiss(t, te, readListMissCase{
-		iface:     iface,
-		ifaceType: "bridge",
-		address:   "proxmox_network_linux_bridge.test_list_miss",
-		config: fmt.Sprintf(`
-		resource "proxmox_network_linux_bridge" "test_list_miss" {
-			name           = "%s"
-			node_name      = "{{.NodeName}}"
-			timeout_reload = 60
-		}
-		`, iface),
+	iface := fmt.Sprintf("vmbr%d", gofakeit.Number(10, 9999))
+	tmpl := fmt.Sprintf(`
+	resource "proxmox_network_linux_bridge" "test_list_miss" {
+		name           = "%s"
+		node_name      = "{{.NodeName}}"
+		timeout_reload = 60
+	}
+	`, iface)
+
+	const comment = "changed out of band"
+
+	t.Run("lookup reads the interface", func(t *testing.T) {
+		cleanupLeftoverInterface(t, te, iface)
+
+		proxy := newInterfaceReadProxy(t, iface)
+		config := te.RenderConfig(tmpl, test.WithInsecureEndpoint(proxy.url))
+
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: te.AccProviders,
+			Steps: []resource.TestStep{
+				{Config: config},
+				{
+					PreConfig:    func() { proxy.dropFromList.Store(true) },
+					RefreshState: true,
+					Check:        checkResourceInState(address, true),
+				},
+				{
+					// The refresh must come from the GET body, or drift on a hidden interface goes unnoticed.
+					PreConfig: func() {
+						err := te.NodeClient().UpdateNetworkInterface(context.Background(), iface,
+							&nodes.NetworkInterfaceCreateUpdateRequestBody{
+								Iface:    iface,
+								Type:     "bridge",
+								Comments: new(comment),
+							})
+						require.NoError(t, err)
+					},
+					RefreshState:       true,
+					ExpectNonEmptyPlan: true,
+					Check:              resource.TestCheckResourceAttr(address, "comment", comment),
+				},
+				{
+					PreConfig: func() { proxy.dropFromList.Store(false) },
+					Config:    config,
+					Check:     resource.TestCheckNoResourceAttr(address, "comment"),
+				},
+			},
+		})
+	})
+
+	t.Run("lookup fails", func(t *testing.T) {
+		cleanupLeftoverInterface(t, te, iface)
+
+		proxy := newInterfaceReadProxy(t, iface)
+		config := te.RenderConfig(tmpl, test.WithInsecureEndpoint(proxy.url))
+
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: te.AccProviders,
+			Steps: []resource.TestStep{
+				{Config: config},
+				{
+					PreConfig: func() {
+						proxy.dropFromList.Store(true)
+						proxy.denyLookup.Store(true)
+					},
+					RefreshState: true,
+					ExpectError:  regexp.MustCompile(`Unable to Read`),
+				},
+				{
+					PreConfig: func() {
+						proxy.dropFromList.Store(false)
+						proxy.denyLookup.Store(false)
+					},
+					RefreshState: true,
+					Check:        checkResourceInState(address, true),
+				},
+			},
+		})
+	})
+
+	t.Run("lookup confirms absence", func(t *testing.T) {
+		cleanupLeftoverInterface(t, te, iface)
+
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: te.AccProviders,
+			Steps: []resource.TestStep{
+				{Config: te.RenderConfig(tmpl)},
+				{
+					PreConfig: func() {
+						ctx := context.Background()
+
+						require.NoError(t, te.NodeClient().DeleteNetworkInterface(ctx, iface))
+						require.NoError(t, te.NodeClient().ReloadNetworkConfiguration(ctx))
+					},
+					RefreshState:       true,
+					ExpectNonEmptyPlan: true,
+					Check:              checkResourceInState(address, false),
+				},
+			},
+		})
 	})
 }
 

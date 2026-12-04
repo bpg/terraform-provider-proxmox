@@ -8,6 +8,7 @@ package network
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -33,6 +34,7 @@ import (
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/migration"
 	customtypes "github.com/bpg/terraform-provider-proxmox/fwprovider/types"
 	"github.com/bpg/terraform-provider-proxmox/proxmox"
+	"github.com/bpg/terraform-provider-proxmox/proxmox/api"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/nodes"
 	proxmoxtypes "github.com/bpg/terraform-provider-proxmox/proxmox/types"
 )
@@ -207,7 +209,7 @@ func (r *linuxBridgeResource) Schema(
 			"After create and on import the provider reads this resource from that list, so a token without these privileges " +
 			"fails with \"interface not found\". Privilege-separated tokens (`privsep=1`, the `pveum` default) " +
 			"need the grant on the token itself, not only on the user.\n\n" +
-			"-> When a refresh does not find the interface in the node's interface list, the provider looks it up with " +
+			"-> When a refresh does not find the bridge in the interface list, the provider looks it up with " +
 			"`GET /nodes/{node}/network/{iface}` before removing it from state. That call needs `Sys.Audit` on `/nodes/{node}`; " +
 			"without it the refresh fails with \"Unable to Read\".",
 		Attributes: map[string]schema.Attribute{
@@ -466,20 +468,33 @@ func (r *linuxBridgeResource) read(ctx context.Context, model *linuxBridgeResour
 	return false
 }
 
-// readConfirmed is read with a list miss confirmed by the interface's own GET.
+// readConfirmed is read with a list miss confirmed by the bridge's own GET: the list hides bridges the caller has no
+// SDN permission on. A failed lookup is not evidence of absence and is reported as a diagnostic.
 func (r *linuxBridgeResource) readConfirmed(ctx context.Context, model *linuxBridgeResourceModel, diags *diag.Diagnostics) bool {
 	found := r.read(ctx, model, diags)
 	if found || diags.HasError() {
 		return found
 	}
 
-	return readUnlistedInterface(
-		ctx, r.client.Node(model.NodeName.ValueString()), "Linux Bridge", model.Name.ValueString(),
-		func(iface *nodes.NetworkInterfaceListResponseData) error {
-			return model.importFromNetworkInterfaceList(ctx, iface)
-		},
-		diags,
-	)
+	name := model.Name.ValueString()
+	summary := fmt.Sprintf("Unable to Read Linux Bridge %q", name)
+
+	iface, err := r.client.Node(model.NodeName.ValueString()).GetNetworkInterface(ctx, name)
+	if err != nil {
+		if !errors.Is(err, api.ErrResourceDoesNotExist) {
+			diags.AddError(summary, err.Error())
+		}
+
+		return false
+	}
+
+	if err := model.importFromNetworkInterfaceList(ctx, iface); err != nil {
+		diags.AddError(summary, err.Error())
+
+		return false
+	}
+
+	return true
 }
 
 // Read reads a Linux Bridge interface.

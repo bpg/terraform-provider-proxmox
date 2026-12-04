@@ -39,11 +39,11 @@ This guide documents breaking changes across provider versions and the recommend
 
 ## v0.126.0
 
-### Refresh of a network interface missing from the list needs `Sys.Audit`
+### Refresh of a bridge missing from the interface list needs `Sys.Audit`
 
-When a refresh of `proxmox_network_linux_bridge`, `proxmox_network_linux_vlan` (also under their `proxmox_virtual_environment_*` names) or `proxmox_network_linux_bond` does not find the interface in the node's interface list, the provider now looks it up with `GET /nodes/{node}/network/{iface}`. It removes the resource from state only when Proxmox VE answers that the interface does not exist. Before, a missing list entry was enough, so a bridge that Proxmox VE hides from a token without `SDN.Audit` or `SDN.Use` was dropped from state and planned for creation again.
+When a refresh of `proxmox_network_linux_bridge` (or `proxmox_virtual_environment_network_linux_bridge`) does not find the bridge in the node's interface list, the provider now looks it up with `GET /nodes/{node}/network/{iface}`. It removes the resource from state only when Proxmox VE answers that the interface does not exist. Before, a missing list entry was enough, so a bridge that Proxmox VE hides from a token without `SDN.Audit` or `SDN.Use` was dropped from state and planned for creation again.
 
-The lookup needs `Sys.Audit` on `/nodes/{node}`. The built-in roles that can manage interfaces have it. A token with a custom role that has `Sys.Modify` but not `Sys.Audit` now gets `Unable to Read` with a 403 on plan when its interface is missing from the list, where it used to get a plan to create the interface again.
+The lookup needs `Sys.Audit` on `/nodes/{node}`. The built-in roles that can manage interfaces have it. A token with a custom role that has `Sys.Modify` but not `Sys.Audit` now gets `Unable to Read` with a 403 on plan when its bridge is missing from the list, where it used to get a plan to create the bridge again.
 
 **Action required:** None for most setups. If a plan fails with `Unable to Read` and `Permission check failed (/nodes/{node}, Sys.Audit)`, add `Sys.Audit` on `/nodes/{node}` to the role of the API user or token.
 

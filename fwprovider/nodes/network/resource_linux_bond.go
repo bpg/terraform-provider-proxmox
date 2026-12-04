@@ -194,11 +194,8 @@ func (r *linuxBondResource) Schema(
 	resp *resource.SchemaResponse,
 ) {
 	resp.Schema = schema.Schema{
-		Description: "Manages a Linux Bond network interface in a Proxmox VE node.",
-		MarkdownDescription: "Manages a Linux Bond network interface in a Proxmox VE node.\n\n" +
-			"-> When a refresh does not find the interface in the node's interface list, the provider looks it up with " +
-			"`GET /nodes/{node}/network/{iface}` before removing it from state. That call needs `Sys.Audit` on `/nodes/{node}`; " +
-			"without it the refresh fails with \"Unable to Read\".",
+		Description:         "Manages a Linux Bond network interface in a Proxmox VE node.",
+		MarkdownDescription: "Manages a Linux Bond network interface in a Proxmox VE node.",
 		Attributes: map[string]schema.Attribute{
 			// Base attributes
 			"id": attribute.ResourceID("A unique identifier with format `<node name>:<iface>`"),
@@ -435,22 +432,6 @@ func (r *linuxBondResource) read(ctx context.Context, model *linuxBondResourceMo
 	return false
 }
 
-// readConfirmed is read with a list miss confirmed by the interface's own GET.
-func (r *linuxBondResource) readConfirmed(ctx context.Context, model *linuxBondResourceModel, diags *diag.Diagnostics) bool {
-	found := r.read(ctx, model, diags)
-	if found || diags.HasError() {
-		return found
-	}
-
-	return readUnlistedInterface(
-		ctx, r.client.Node(model.NodeName.ValueString()), "Linux Bond", model.Name.ValueString(),
-		func(iface *nodes.NetworkInterfaceListResponseData) error {
-			return model.importFromNetworkInterfaceList(ctx, iface)
-		},
-		diags,
-	)
-}
-
 // Read reads a Linux Bond interface.
 func (r *linuxBondResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var state linuxBondResourceModel
@@ -466,7 +447,7 @@ func (r *linuxBondResource) Read(ctx context.Context, req resource.ReadRequest, 
 		state.Reload = types.BoolValue(true)
 	}
 
-	found := r.readConfirmed(ctx, &state, &resp.Diagnostics)
+	found := r.read(ctx, &state, &resp.Diagnostics)
 
 	if resp.Diagnostics.HasError() {
 		return

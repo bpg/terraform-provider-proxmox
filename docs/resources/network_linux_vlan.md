@@ -5,14 +5,11 @@ parent: Resources
 subcategory: Virtual Environment
 description: |-
   Manages a Linux VLAN network interface in a Proxmox VE node.
-  -> When a refresh does not find the interface in the node's interface list, the provider looks it up with GET /nodes/{node}/network/{iface} before removing it from state. That call needs Sys.Audit on /nodes/{node}; without it the refresh fails with "Unable to Read".
 ---
 
 # Resource: proxmox_network_linux_vlan
 
 Manages a Linux VLAN network interface in a Proxmox VE node.
-
--> When a refresh does not find the interface in the node's interface list, the provider looks it up with `GET /nodes/{node}/network/{iface}` before removing it from state. That call needs `Sys.Audit` on `/nodes/{node}`; without it the refresh fails with "Unable to Read".
 
 ## Example Usage
 

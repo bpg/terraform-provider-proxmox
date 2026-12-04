@@ -142,10 +142,6 @@ func (r *linuxVLANResource) Schema(
 	resp.Schema = schema.Schema{
 		DeprecationMessage: migration.DeprecationMessage("proxmox_network_linux_vlan"),
 		Description:        "Manages a Linux VLAN network interface in a Proxmox VE node.",
-		MarkdownDescription: "Manages a Linux VLAN network interface in a Proxmox VE node.\n\n" +
-			"-> When a refresh does not find the interface in the node's interface list, the provider looks it up with " +
-			"`GET /nodes/{node}/network/{iface}` before removing it from state. That call needs `Sys.Audit` on `/nodes/{node}`; " +
-			"without it the refresh fails with \"Unable to Read\".",
 		Attributes: map[string]schema.Attribute{
 			// Base attributes
 			"id": attribute.ResourceID("A unique identifier with format `<node name>:<iface>`."),
@@ -338,24 +334,6 @@ func (r *linuxVLANResource) read(ctx context.Context, model *linuxVLANResourceMo
 	return false
 }
 
-// readConfirmed is read with a list miss confirmed by the interface's own GET.
-func (r *linuxVLANResource) readConfirmed(ctx context.Context, model *linuxVLANResourceModel, diags *diag.Diagnostics) bool {
-	found := r.read(ctx, model, diags)
-	if found || diags.HasError() {
-		return found
-	}
-
-	return readUnlistedInterface(
-		ctx, r.client.Node(model.NodeName.ValueString()), "Linux VLAN", model.Name.ValueString(),
-		func(iface *nodes.NetworkInterfaceListResponseData) error {
-			model.importFromNetworkInterfaceList(iface)
-
-			return nil
-		},
-		diags,
-	)
-}
-
 // Read reads a Linux VLAN interface.
 func (r *linuxVLANResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	// Get current state
@@ -372,7 +350,7 @@ func (r *linuxVLANResource) Read(ctx context.Context, req resource.ReadRequest, 
 		state.Reload = types.BoolValue(true)
 	}
 
-	found := r.readConfirmed(ctx, &state, &resp.Diagnostics)
+	found := r.read(ctx, &state, &resp.Diagnostics)
 
 	if resp.Diagnostics.HasError() {
 		return
