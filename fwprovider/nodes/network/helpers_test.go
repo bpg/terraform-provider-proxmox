@@ -15,6 +15,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -30,6 +32,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/test"
+	"github.com/bpg/terraform-provider-proxmox/proxmox/api"
 	"github.com/bpg/terraform-provider-proxmox/utils"
 )
 
@@ -110,13 +113,30 @@ func checkStagedDestroy(te *test.Environment) resource.TestCheckFunc {
 	)
 }
 
-// newInterfaceListDropProxy fronts the real PVE endpoint and removes the named interface from every node
-// interface list response, which is what a privilege-separated token without SDN.Audit sees for bridges.
-func newInterfaceListDropProxy(t *testing.T, iface string) string {
+// interfaceReadProxy fronts the real PVE endpoint and rewrites what the provider reads about one interface, so a
+// test can switch a list miss and a denied lookup on and off between steps.
+type interfaceReadProxy struct {
+	url string
+	// dropFromList removes the interface from every node interface list response, which is what a
+	// privilege-separated token without SDN.Audit sees for bridges.
+	dropFromList atomic.Bool
+	// denyLookup answers the interface's own GET the way PVE does for a token without Sys.Audit on the node.
+	denyLookup atomic.Bool
+}
+
+func newInterfaceReadProxy(t *testing.T, iface string) *interfaceReadProxy {
 	t.Helper()
 
 	target, err := url.Parse(utils.GetAnyStringEnv("PROXMOX_VE_ENDPOINT"))
 	require.NoError(t, err)
+
+	p := &interfaceReadProxy{}
+
+	setBody := func(resp *http.Response, body []byte) {
+		resp.Body = io.NopCloser(strings.NewReader(string(body)))
+		resp.ContentLength = int64(len(body))
+		resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
+	}
 
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
@@ -128,7 +148,23 @@ func newInterfaceListDropProxy(t *testing.T, iface string) string {
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 		},
 		ModifyResponse: func(resp *http.Response) error {
-			if resp.Request.Method != http.MethodGet || !strings.HasSuffix(resp.Request.URL.Path, "/network") {
+			if resp.Request.Method != http.MethodGet {
+				return nil
+			}
+
+			path := resp.Request.URL.Path
+
+			if p.denyLookup.Load() && strings.HasSuffix(path, "/network/"+iface) {
+				_ = resp.Body.Close()
+
+				resp.StatusCode = http.StatusForbidden
+				resp.Status = "403 Permission check failed (/nodes, Sys.Audit)"
+				setBody(resp, []byte(`{"data":null,"message":"Permission check failed (/nodes, Sys.Audit)\n"}`))
+
+				return nil
+			}
+
+			if !p.dropFromList.Load() || !strings.HasSuffix(path, "/network") {
 				return nil
 			}
 
@@ -160,9 +196,7 @@ func newInterfaceListDropProxy(t *testing.T, iface string) string {
 				return err
 			}
 
-			resp.Body = io.NopCloser(strings.NewReader(string(body)))
-			resp.ContentLength = int64(len(body))
-			resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
+			setBody(resp, body)
 
 			return nil
 		},
@@ -171,7 +205,53 @@ func newInterfaceListDropProxy(t *testing.T, iface string) string {
 	server := httptest.NewTLSServer(proxy)
 	t.Cleanup(server.Close)
 
-	return server.URL
+	p.url = server.URL
+
+	return p
+}
+
+// newInterfaceListDropProxy returns the endpoint of a proxy that always hides the interface from the list.
+func newInterfaceListDropProxy(t *testing.T, iface string) string {
+	t.Helper()
+
+	p := newInterfaceReadProxy(t, iface)
+	p.dropFromList.Store(true)
+
+	return p.url
+}
+
+// cleanupLeftoverInterface deletes the interface and reloads the node if a failed test left it behind.
+func cleanupLeftoverInterface(t *testing.T, te *test.Environment, iface string) {
+	t.Helper()
+
+	t.Cleanup(func() {
+		ctx := context.Background()
+
+		err := te.NodeClient().DeleteNetworkInterface(ctx, iface)
+		if errors.Is(err, api.ErrResourceDoesNotExist) {
+			return
+		}
+
+		if err != nil {
+			t.Logf("cleanup: delete interface %s: %v", iface, err)
+
+			return
+		}
+
+		if err := te.NodeClient().ReloadNetworkConfiguration(ctx); err != nil {
+			t.Logf("cleanup: reload network configuration: %v", err)
+		}
+	})
+}
+
+func checkResourceInState(address string, want bool) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		if _, got := s.RootModule().Resources[address]; got != want {
+			return fmt.Errorf("resource %s in state = %t, want %t", address, got, want)
+		}
+
+		return nil
+	}
 }
 
 // cleanupStagedInterface removes the interface through the real endpoint if a failed create left it staged, then
