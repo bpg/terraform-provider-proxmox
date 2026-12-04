@@ -34,6 +34,7 @@ type OptionsGetResponseData struct {
 	ProtectionSynfloodBurst          *int64            `json:"protection_synflood_burst,omitempty"            url:"protection_synflood_burst,omitempty"`
 	ProtectionSynfloodRate           *int64            `json:"protection_synflood_rate,omitempty"             url:"protection_synflood_rate,omitempty"`
 	SMURFLogLevel                    *string           `json:"smurf_log_level,omitempty"                      url:"smurf_log_level,omitempty"`
+	TCPFlags                         *types.CustomBool `json:"tcpflags,omitempty"                             url:"tcpflags,omitempty,int"`
 	TCPFlagsLogLevel                 *string           `json:"tcp_flags_log_level,omitempty"                  url:"tcp_flags_log_level,omitempty"`
 }
 
