@@ -50,12 +50,14 @@ func TestAccResourceDownloadFile(t *testing.T) {
 	checksum := fileServer.GetFileSHA256("/fake_file.iso")
 
 	refreshStore := test.SafeResourceName("dl-refresh")
+	refreshFile := refreshStore + ".iso"
 
 	te.AddTemplateVars(map[string]interface{}{
 		"FakeFileISO":   fakeFileISO,
 		"FakeFileQCOW2": fakeFileQCOW2,
 		"Checksum":      checksum,
 		"RefreshStore":  refreshStore,
+		"RefreshFile":   refreshFile,
 	})
 
 	refreshConfig := te.RenderConfig(`
@@ -71,7 +73,7 @@ func TestAccResourceDownloadFile(t *testing.T) {
 			node_name    = "{{.NodeName}}"
 			datastore_id = proxmox_storage_directory.refresh.id
 			url          = "{{.FakeFileISO}}"
-			file_name    = "fake_refresh_file.iso"
+			file_name    = "{{.RefreshFile}}"
 		}`)
 
 	tests := []struct {
@@ -338,6 +340,20 @@ func TestAccResourceDownloadFile(t *testing.T) {
 			},
 		}}},
 		{"refresh keeps the file while its datastore is unavailable", []resource.TestStep{{
+			PreConfig: func() {
+				// a failed step leaves the datastore disabled: the destroy then fails and leaves it and the file on the node
+				t.Cleanup(func() {
+					// best effort; after a successful destroy there is nothing left to remove
+					_, err := te.ExecuteNodeCommandsContext(context.Background(), []string{
+						"rm -f /var/lib/vz/template/iso/" + refreshFile,
+						"if grep -q '^dir: " + refreshStore + "$' /etc/pve/storage.cfg; then pvesm set " +
+							refreshStore + " --disable 0 && pvesm remove " + refreshStore + "; fi",
+					})
+					if err != nil {
+						t.Logf("cleanup: failed to remove datastore %s: %v", refreshStore, err)
+					}
+				})
+			},
 			Config: refreshConfig,
 		}, {
 			PreConfig:   func() { te.ExecuteNodeCommands([]string{"pvesm set " + refreshStore + " --disable 1"}) },
@@ -351,7 +367,7 @@ func TestAccResourceDownloadFile(t *testing.T) {
 		}, {
 			// the available datastore no longer lists the file: the next apply downloads it again
 			PreConfig: func() {
-				err := te.NodeClient().Storage(refreshStore).DeleteDatastoreFile(context.Background(), "iso/fake_refresh_file.iso").Err()
+				err := te.NodeClient().Storage(refreshStore).DeleteDatastoreFile(context.Background(), "iso/"+refreshFile).Err()
 				require.NoError(t, err)
 			},
 			Config: refreshConfig,
