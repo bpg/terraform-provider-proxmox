@@ -34,6 +34,7 @@ resource "proxmox_virtual_environment_node_firewall" "pve2" {
   nftables            = true
   nosmurfs            = true
   smurf_log_level     = "alert"
+  tcpflags            = true
   tcp_flags_log_level = "alert"
 }
 ```
@@ -58,7 +59,8 @@ resource "proxmox_virtual_environment_node_firewall" "pve2" {
 - `nftables` (Boolean) Enable nftables based firewall (tech preview, defaults to `false`).
 - `nosmurfs` (Boolean) Enable SMURFS filter (defaults to `true`).
 - `smurf_log_level` (String) Log level for SMURFS filter. Must be one of: `emerg`, `alert`, `crit`, `err`, `warning`, `notice`, `info`, `debug`, `nolog` (defaults to `nolog`).
-- `tcp_flags_log_level` (String) Log level for illegal tcp flags filter. Must be one of: `emerg`, `alert`, `crit`, `err`, `warning`, `notice`, `info`, `debug`, `nolog` (defaults to `nolog`).
+- `tcp_flags_log_level` (String) Log level for illegal tcp flags filter. Must be one of: `emerg`, `alert`, `crit`, `err`, `warning`, `notice`, `info`, `debug`, `nolog` (defaults to `nolog`). Has no effect unless `tcpflags` is `true`.
+- `tcpflags` (Boolean) Filter illegal combinations of TCP flags (defaults to `false`).
 
 ### Read-Only
 
