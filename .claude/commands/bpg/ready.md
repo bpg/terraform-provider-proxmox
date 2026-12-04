@@ -403,7 +403,88 @@ For each changed file, answer these questions. Write your answers out explicitly
 
 ---
 
-## Step 8: Summary and Proof of Work Report
+## Step 8: Simplicity and Scope Check
+
+**This step is mandatory.** Step 7 asks whether the change is correct. This step asks whether it is bigger than it needs to be. Write the answers out explicitly.
+
+### 8a: Size the change
+
+```bash
+git diff --stat main...HEAD
+git diff main...HEAD | grep -E '^\+\s*//' | grep -v '^+++'
+```
+
+### 8b: Over-engineering and over-complication
+
+1. **Reachability:** For every resource, code path or condition the change handles, can the real system produce it? Prove it per resource with a source read or a live probe. Handling for something PVE cannot do is dead weight, even when an ADR rule or the issue text is worded generally.
+2. **Fake-only tests:** Does any new test need a fake or a rewriting proxy to produce its condition? That is a signal the production code may cover a case that cannot happen. Keep the code only if a live PVE can reach the condition another way.
+3. **Indirection:** Any new helper, type, option, callback or file with a single caller? Inline it unless a linter limit or an ADR requires the split, and say which.
+4. **Side costs:** Does the change add API calls, permission requirements, doc notes or upgrade-guide entries for users who never had the problem?
+5. **Smaller version:** Describe the smallest change that fixes the reported problem. If the diff is noticeably larger, list what the extra part buys.
+6. **Duplication:** Does a new helper repeat something that already exists in the package or in `fwprovider/test`? Reuse the existing one.
+
+### 8c: Over-commenting
+
+Review every comment line the diff adds (output of 8a). Remove a comment when it:
+
+- restates what the code or the name already says;
+- narrates the history of the change or refers to the issue;
+- is a doc comment on an unexported helper whose name is clear;
+- runs longer than one or two lines without stating a "why" that the code cannot show.
+
+The default is no comment. Keep only the ones that explain a non-obvious reason.
+
+### 8d: Overlapping acceptance tests
+
+Acceptance tests are expensive: each one creates real resources on a PVE node and runs in CI on every PR. List the tests and subtests the diff adds, with what each one proves:
+
+```bash
+git diff main...HEAD -- '*_test.go' | grep -E '^\+.*(func TestAcc|t\.Run\()'
+```
+
+Then check each one:
+
+1. **Same proof twice:** Do two tests or subtests fail for the same reason without the change? Keep the one closest to real PVE behaviour (a real limited token over a rewriting proxy) and drop the other.
+2. **Already covered:** Does an existing test in the package already exercise this path? Add a step or an assertion to it instead of a new test.
+3. **Repeated across resources:** Is the same scenario copied for several resources that share the code under test? One resource is enough unless each has its own code path.
+4. **Steps that prove nothing:** Would a step pass with or without the change, for example a plan after an `ExpectError` step, or a re-apply of the same config? Remove it.
+5. **Setup cost:** Can subtests share one create instead of each creating and destroying its own resource? Can a Go-level API check replace a full Terraform step?
+
+Every remaining test must name the one thing only it proves. Report the wall-clock time the new tests add to the suite.
+
+### 8e: Scope creep
+
+Compare the diff with what the issue and the maintainer asked for. List everything else: extra resources, refactors, renames, drive-by fixes, new exported helpers, doc rewrites, additional tests for untouched behaviour.
+
+**Never keep or add such an item on your own judgment. Ask explicitly, one question per item:**
+
+```text
+AskUserQuestion(
+  header: "Scope",
+  question: "{item} goes beyond what #{ISSUE_NUM} asks for. Keep it in this PR?",
+  options: [
+    { label: "Remove it", description: "Keep the PR to the requested change" },
+    { label: "Keep it", description: "Include it and name it in the PR description" },
+    { label: "Separate issue", description: "Take it out and draft an issue for it" }
+  ]
+)
+```
+
+The same rule applies while implementing, before this checklist: when you are considering work beyond the request, ask first.
+
+### 8f: Evaluate and decide
+
+**If 8b, 8c or 8d finds something:** report each item with file path and line number and the simpler alternative, apply the simplification after the user agrees, then re-run Steps 1-4 and Step 7 for the touched code.
+
+**Result:**
+
+- Nothing to cut: "SIMPLICITY PASSED" — state the smallest-change comparison from 8b.5
+- Items found: "SIMPLICITY FAILED — {list of items}"
+- Out-of-scope items: ask per 8e, then re-evaluate
+
+---
+
+## Step 9: Summary and Proof of Work Report
 
 Generate summary:
 
@@ -424,6 +505,7 @@ Date: $(date +%Y-%m-%d)
 | Documentation | ${DOCS_STATUS} |
 | Upgrade Guide | ${UPGRADE_GUIDE_STATUS} |
 | Scrutiny | ${SCRUTINY_STATUS} |
+| Simplicity and Scope | ${SIMPLICITY_STATUS} |
 
 Overall: ${OVERALL_STATUS}
 ```
@@ -459,6 +541,8 @@ Write a `.dev/${ISSUE_NUM}_REPORT.md` file containing the proof of work evidence
 | API Verification | PASSED/SKIPPED        |
 | Documentation    | PASSED/SKIPPED        |
 | Upgrade Guide    | PASSED/SKIPPED        |
+| Scrutiny         | PASSED/FAILED         |
+| Simplicity/Scope | PASSED/FAILED         |
 
 ## Acceptance Test Output
 
@@ -528,14 +612,14 @@ Failed steps: ${FAILED_STEPS}
 Fix the issues above and run /bpg:ready again.
 ```
 
-## Step 9: Update Session State
+## Step 10: Update Session State
 
 Detect issue number and update `.dev/${ISSUE_NUM}_SESSION_STATE.md` using Read and Edit tools:
 
 - `Last Updated:` → current date
 - `Current state:` → checklist results summary (e.g., "All checks passed" or "Blocked on failing lint")
 - `Immediate next action:` → if all passed: "Prepare PR with `/bpg:prepare-pr`"; if failed: description of what to fix
-- Add/update a **Verification Results** section with the checklist table from Step 7
+- Add/update a **Verification Results** section with the checklist table from Step 9
 - `Status:` → "Ready for PR" if all passed, keep "In Progress" if any failed
 
 </process>
@@ -555,6 +639,9 @@ Detect issue number and update `.dev/${ISSUE_NUM}_SESSION_STATE.md` using Read a
 - [ ] Upgrade guide updated (if breaking changes detected)
 - [ ] Implementation scrutiny passed (all 7 questions answered, no issues found)
 - [ ] `/grill-me` invoked if non-obvious design decisions detected
+- [ ] Simplicity and scope check passed (no unreachable handling, single-caller indirection or surplus comments)
+- [ ] New acceptance tests do not overlap each other or existing ones; each names what only it proves
+- [ ] Every out-of-scope item explicitly confirmed by the user or removed
 - [ ] Summary presented to user
 - [ ] Session state updated with results
       </success_criteria>
