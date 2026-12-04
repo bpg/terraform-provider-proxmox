@@ -7,8 +7,10 @@
 package options
 
 import (
+	"encoding/json"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -108,4 +110,150 @@ type attrInt64 interface {
 	IsNull() bool
 	ValueInt64() int64
 	String() string
+}
+
+// TestNextIDData covers serialisation of the `next-id` property string. Unset booleans must be omitted so that
+// configurations keep working on Proxmox VE releases that predate `unique` and `enforce`.
+func TestNextIDData(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		nextID *clusterOptionsNextIDModel
+		want   string
+	}{
+		{
+			name: "next_id not set",
+			want: "",
+		},
+		{
+			name:   "all attributes null",
+			nextID: &clusterOptionsNextIDModel{},
+			want:   "",
+		},
+		{
+			name: "range only — booleans omitted",
+			nextID: &clusterOptionsNextIDModel{
+				Lower: types.Int64Value(100),
+				Upper: types.Int64Value(200),
+			},
+			want: "lower=100,upper=200",
+		},
+		{
+			name: "range with unique and enforce enabled",
+			nextID: &clusterOptionsNextIDModel{
+				Lower:   types.Int64Value(100),
+				Upper:   types.Int64Value(200),
+				Unique:  types.BoolValue(true),
+				Enforce: types.BoolValue(true),
+			},
+			want: "lower=100,upper=200,unique=1,enforce=1",
+		},
+		{
+			name: "unique only",
+			nextID: &clusterOptionsNextIDModel{
+				Unique: types.BoolValue(true),
+			},
+			want: "unique=1",
+		},
+		{
+			name: "enforce only",
+			nextID: &clusterOptionsNextIDModel{
+				Enforce: types.BoolValue(true),
+			},
+			want: "enforce=1",
+		},
+		{
+			name: "booleans explicitly disabled are sent",
+			nextID: &clusterOptionsNextIDModel{
+				Unique:  types.BoolValue(false),
+				Enforce: types.BoolValue(false),
+			},
+			want: "unique=0,enforce=0",
+		},
+		{
+			name: "unknown booleans omitted",
+			nextID: &clusterOptionsNextIDModel{
+				Lower:   types.Int64Value(100),
+				Unique:  types.BoolUnknown(),
+				Enforce: types.BoolNull(),
+			},
+			want: "lower=100",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			m := &clusterOptionsModel{NextID: tt.nextID}
+			assert.Equal(t, tt.want, m.nextIDData())
+		})
+	}
+}
+
+// TestFromAPI_NextID covers reading `unique` and `enforce` back from the decoded `next-id` object, which Proxmox VE
+// returns with booleans as numbers and integers as strings.
+func TestFromAPI_NextID(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		body        string
+		wantUnique  types.Bool
+		wantEnforce types.Bool
+	}{
+		{
+			name:        "both enabled",
+			body:        `{"next-id":{"lower":"100","upper":"200","unique":1,"enforce":1}}`,
+			wantUnique:  types.BoolValue(true),
+			wantEnforce: types.BoolValue(true),
+		},
+		{
+			name:        "both explicitly disabled",
+			body:        `{"next-id":{"lower":"100","unique":0,"enforce":0}}`,
+			wantUnique:  types.BoolValue(false),
+			wantEnforce: types.BoolValue(false),
+		},
+		{
+			name:        "unique only",
+			body:        `{"next-id":{"unique":1}}`,
+			wantUnique:  types.BoolValue(true),
+			wantEnforce: types.BoolNull(),
+		},
+		{
+			name:        "enforce only",
+			body:        `{"next-id":{"enforce":1}}`,
+			wantUnique:  types.BoolNull(),
+			wantEnforce: types.BoolValue(true),
+		},
+		{
+			name:        "mixed values",
+			body:        `{"next-id":{"unique":0,"enforce":1}}`,
+			wantUnique:  types.BoolValue(false),
+			wantEnforce: types.BoolValue(true),
+		},
+		{
+			name:        "absent — older Proxmox VE or never set",
+			body:        `{"next-id":{"lower":"100","upper":"200"}}`,
+			wantUnique:  types.BoolNull(),
+			wantEnforce: types.BoolNull(),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			resp := &cluster.OptionsResponseData{}
+			require.NoError(t, json.Unmarshal([]byte(tt.body), resp))
+
+			m := &clusterOptionsModel{}
+			require.NoError(t, m.fromAPI(resp))
+			require.NotNil(t, m.NextID)
+
+			assert.Equal(t, tt.wantUnique, m.NextID.Unique, "unique")
+			assert.Equal(t, tt.wantEnforce, m.NextID.Enforce, "enforce")
+		})
+	}
 }
