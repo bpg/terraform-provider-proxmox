@@ -209,7 +209,7 @@ func (r *linuxBridgeResource) Schema(
 			"After create and on import the provider reads this resource from that list, so a token without these privileges " +
 			"fails with \"interface not found\". Privilege-separated tokens (`privsep=1`, the `pveum` default) " +
 			"need the grant on the token itself, not only on the user.\n\n" +
-			"-> When a refresh does not find the bridge in the interface list, the provider looks it up with " +
+			"-> When a refresh or the read after an update does not find the bridge in the interface list, the provider looks it up with " +
 			"`GET /nodes/{node}/network/{iface}` before removing it from state. That call needs `Sys.Audit` on `/nodes/{node}`; " +
 			"without it the refresh fails with \"Unable to Read\".",
 		Attributes: map[string]schema.Attribute{
@@ -574,7 +574,7 @@ func (r *linuxBridgeResource) Update(ctx context.Context, req resource.UpdateReq
 		return
 	}
 
-	found := r.read(ctx, &plan, &resp.Diagnostics)
+	found := r.readConfirmed(ctx, &plan, &resp.Diagnostics)
 
 	if resp.Diagnostics.HasError() {
 		return

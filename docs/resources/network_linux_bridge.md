@@ -6,7 +6,7 @@ subcategory: Virtual Environment
 description: |-
   Manages a Linux Bridge network interface in a Proxmox VE node.
   ~> Proxmox VE hides bridges from the interface list (GET /nodes/{node}/network) when the API user lacks SDN.Audit or SDN.Use on /sdn/zones/localnetwork/<iface> (a grant on / propagates). After create and on import the provider reads this resource from that list, so a token without these privileges fails with "interface not found". Privilege-separated tokens (privsep=1, the pveum default) need the grant on the token itself, not only on the user.
-  -> When a refresh does not find the bridge in the interface list, the provider looks it up with GET /nodes/{node}/network/{iface} before removing it from state. That call needs Sys.Audit on /nodes/{node}; without it the refresh fails with "Unable to Read".
+  -> When a refresh or the read after an update does not find the bridge in the interface list, the provider looks it up with GET /nodes/{node}/network/{iface} before removing it from state. That call needs Sys.Audit on /nodes/{node}; without it the refresh fails with "Unable to Read".
 ---
 
 # Resource: proxmox_network_linux_bridge
@@ -15,7 +15,7 @@ Manages a Linux Bridge network interface in a Proxmox VE node.
 
 ~> Proxmox VE hides bridges from the interface list (`GET /nodes/{node}/network`) when the API user lacks `SDN.Audit` or `SDN.Use` on `/sdn/zones/localnetwork/<iface>` (a grant on `/` propagates). After create and on import the provider reads this resource from that list, so a token without these privileges fails with "interface not found". Privilege-separated tokens (`privsep=1`, the `pveum` default) need the grant on the token itself, not only on the user.
 
--> When a refresh does not find the bridge in the interface list, the provider looks it up with `GET /nodes/{node}/network/{iface}` before removing it from state. That call needs `Sys.Audit` on `/nodes/{node}`; without it the refresh fails with "Unable to Read".
+-> When a refresh or the read after an update does not find the bridge in the interface list, the provider looks it up with `GET /nodes/{node}/network/{iface}` before removing it from state. That call needs `Sys.Audit` on `/nodes/{node}`; without it the refresh fails with "Unable to Read".
 
 ## Example Usage
 

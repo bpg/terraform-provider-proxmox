@@ -3725,14 +3725,6 @@ func TestAccResourceVMDiskLinkedCloneResizeAndMove(t *testing.T) {
 	})
 }
 
-type readOnlyTokenConfigOption struct{ token string }
-
-func (o *readOnlyTokenConfigOption) apply(rc *renderConfig) error {
-	rc.auth = fmt.Sprintf("\tapi_token = %q\n\tusername = \"\"\n\tpassword = \"\"", o.token)
-
-	return nil
-}
-
 func TestAccResourceVMDiskFormatReadOnlyToken(t *testing.T) {
 	t.Parallel()
 
@@ -3799,7 +3791,7 @@ func TestAccResourceVMDiskFormatReadOnlyToken(t *testing.T) {
 				}),
 			},
 			{
-				Config:   te.RenderConfig(config, &readOnlyTokenConfigOption{token: token}),
+				Config:   te.RenderConfig(config, WithAPITokenValue(token)),
 				PlanOnly: true,
 			},
 			{

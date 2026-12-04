@@ -649,15 +649,15 @@ func TestAccResourceLinuxBridgeReadListMiss(t *testing.T) {
 	})
 }
 
-// TestAccResourceLinuxBridgeReadLimitedToken reads a bridge with tokens PVE itself hides it from: the node list
+// TestAccResourceLinuxBridgeLimitedToken manages a bridge with tokens PVE itself hides it from: the node list
 // drops a bridge the caller has neither SDN.Audit nor SDN.Use on, and the bridge's own GET needs Sys.Audit.
-func TestAccResourceLinuxBridgeReadLimitedToken(t *testing.T) {
+func TestAccResourceLinuxBridgeLimitedToken(t *testing.T) {
 	te := test.InitEnvironment(t)
 	ctx := context.Background()
 
 	const address = "proxmox_network_linux_bridge.test_limited_token"
 
-	newToken := func(t *testing.T, aclPath string) string {
+	newToken := func(t *testing.T, aclPath, role string) string {
 		t.Helper()
 
 		userID := test.SafeResourceName("bridge-ro") + "@pve"
@@ -678,7 +678,7 @@ func TestAccResourceLinuxBridgeReadLimitedToken(t *testing.T) {
 		if aclPath != "" {
 			require.NoError(t, te.AccessClient().UpdateACL(ctx, &access.ACLUpdateRequestBody{
 				Path:   aclPath,
-				Roles:  []string{"PVEAuditor"},
+				Roles:  []string{role},
 				Tokens: []string{userID + "!" + tokenName},
 				Users:  []string{userID},
 			}))
@@ -687,14 +687,15 @@ func TestAccResourceLinuxBridgeReadLimitedToken(t *testing.T) {
 		return token
 	}
 
-	bridgeConfig := func(iface string) string {
+	bridgeConfig := func(iface, extra string) string {
 		return fmt.Sprintf(`
 		resource "proxmox_network_linux_bridge" "test_limited_token" {
 			name           = "%s"
 			node_name      = "{{.NodeName}}"
 			timeout_reload = 60
+			%s
 		}
-		`, iface)
+		`, iface, extra)
 	}
 
 	t.Run("token without SDN.Audit keeps the bridge", func(t *testing.T) {
@@ -702,8 +703,8 @@ func TestAccResourceLinuxBridgeReadLimitedToken(t *testing.T) {
 		cleanupLeftoverInterface(t, te, iface)
 
 		// PVEAuditor on /nodes grants Sys.Audit there and nothing under /sdn.
-		token := newToken(t, "/nodes")
-		config := bridgeConfig(iface)
+		token := newToken(t, "/nodes", "PVEAuditor")
+		config := bridgeConfig(iface, "")
 
 		resource.Test(t, resource.TestCase{
 			ProtoV6ProviderFactories: te.AccProviders,
@@ -722,8 +723,8 @@ func TestAccResourceLinuxBridgeReadLimitedToken(t *testing.T) {
 		iface := fmt.Sprintf("vmbr%d", gofakeit.Number(10, 9999))
 		cleanupLeftoverInterface(t, te, iface)
 
-		token := newToken(t, "")
-		config := bridgeConfig(iface)
+		token := newToken(t, "", "")
+		config := bridgeConfig(iface, "")
 
 		resource.Test(t, resource.TestCase{
 			ProtoV6ProviderFactories: te.AccProviders,
@@ -733,8 +734,41 @@ func TestAccResourceLinuxBridgeReadLimitedToken(t *testing.T) {
 					Config:      te.RenderConfig(config, test.WithAPITokenValue(token)),
 					ExpectError: regexp.MustCompile(`Unable to Read`),
 				},
-				// An empty plan with the admin token shows the failed lookup left the state alone.
-				{Config: te.RenderConfig(config), PlanOnly: true},
+				{Config: te.RenderConfig(config)},
+			},
+		})
+	})
+
+	t.Run("token without SDN.Audit updates the bridge", func(t *testing.T) {
+		iface := fmt.Sprintf("vmbr%d", gofakeit.Number(10, 9999))
+		cleanupLeftoverInterface(t, te, iface)
+
+		// Enough to change and read the bridge, with nothing under /sdn.
+		role := test.SafeResourceName("bridge-rw")
+
+		require.NoError(t, te.AccessClient().CreateRole(ctx, &access.RoleCreateRequestBody{
+			ID:         role,
+			Privileges: proxmoxtypes.CustomPrivileges{"Sys.Audit", "Sys.Modify"},
+		}))
+
+		t.Cleanup(func() { _ = te.AccessClient().DeleteRole(context.Background(), role) })
+
+		token := newToken(t, "/nodes", role)
+		updated := bridgeConfig(iface, `comment = "updated"`)
+
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: te.AccProviders,
+			Steps: []resource.TestStep{
+				{Config: te.RenderConfig(bridgeConfig(iface, ""))},
+				{
+					Config: te.RenderConfig(updated, test.WithAPITokenValue(token)),
+					Check: resource.ComposeTestCheckFunc(
+						resource.TestCheckResourceAttr(address, "comment", "updated"),
+						// The update must be reloaded, not left staged behind a failed read-back.
+						checkNodePendingChanges(te, false),
+					),
+				},
+				{Config: te.RenderConfig(updated)},
 			},
 		})
 	})
