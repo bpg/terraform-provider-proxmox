@@ -41,6 +41,8 @@ var (
 		`^(?:(?:[a-zA-Z\d]|[a-zA-Z\d][a-zA-Z\d-]*[a-zA-Z\d])(?:\.(?:[a-zA-Z\d]|[a-zA-Z\d][a-zA-Z\d-]*[a-zA-Z\d]))*` +
 			`(?::\d+)?/)?[a-z\d]+(?:(?:[._]|__|[-]*)[a-z\d]+)*(?:/[a-z\d]+(?:(?:[._]|__|[-]*)[a-z\d]+)*)*:\w[\w.-]{0,127}$`,
 	)
+
+	errOCIImageNotListed = errors.New("OCI image does not exist in datastore")
 )
 
 const ociSizeRequiresReplaceDescription = "Triggers resource force replacement if `size` in state does not match remote value."
@@ -370,7 +372,7 @@ func (r *ociImageResource) read(
 		}
 	}
 
-	return fmt.Errorf("OCI image does not exist in datastore")
+	return errOCIImageNotListed
 }
 
 // Read reads file from datastore.
@@ -393,18 +395,28 @@ func (r *ociImageResource) Read(
 	resp.Private.SetKey(ctx, "original_state_size", setOriginalValue)
 
 	err := r.read(ctx, &state)
-	if err != nil {
-		if strings.Contains(err.Error(), "failed to authenticate") {
-			resp.Diagnostics.AddError("Failed to authenticate", err.Error())
+	if errors.Is(err, errOCIImageNotListed) {
+		// the list is filtered by the datastore's content types and can omit an image that still exists
+		var file *storage.DatastoreFileGetResponseData
+
+		file, err = r.client.Node(state.Node.ValueString()).Storage(state.Storage.ValueString()).GetDatastoreFile(ctx, state.ID.ValueString())
+		if errors.Is(err, api.ErrResourceDoesNotExist) {
+			resp.Diagnostics.AddWarning(
+				"The OCI image does not exist in datastore and resource must be recreated.",
+				err.Error(),
+			)
+			resp.State.RemoveResource(ctx)
 
 			return
 		}
 
-		resp.Diagnostics.AddWarning(
-			"The OCI image does not exist in datastore and resource must be recreated.",
-			err.Error(),
-		)
-		resp.State.RemoveResource(ctx)
+		if err == nil && file.FileSize != nil {
+			state.Size = types.Int64Value(*file.FileSize)
+		}
+	}
+
+	if err != nil {
+		resp.Diagnostics.AddError(fmt.Sprintf("Unable to Read OCI Image %q", state.ID.ValueString()), err.Error())
 
 		return
 	}

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strings"
 
 	retrygo "github.com/avast/retry-go/v5"
 
@@ -135,7 +136,7 @@ func (c *Client) GetDatastoreFile(
 		resBody,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("error get file %s from datastore %s: %w", volumeID, c.StorageName, err)
+		return nil, fmt.Errorf("error get file %s from datastore %s: %w", volumeID, c.StorageName, asVolumeNotFound(err))
 	}
 
 	if resBody.Data == nil {
@@ -143,4 +144,17 @@ func (c *Client) GetDatastoreFile(
 	}
 
 	return resBody.Data, nil
+}
+
+// asVolumeNotFound marks PVE's missing-volume response on file-based storages as api.ErrResourceDoesNotExist. PVE
+// answers with a 500 the shared matcher does not map. It answers the same for an offline storage, so this is proof of
+// absence only after a content list that succeeded.
+func asVolumeNotFound(err error) error {
+	var httpErr *api.HTTPError
+	if errors.As(err, &httpErr) && httpErr.Code == http.StatusInternalServerError &&
+		strings.Contains(httpErr.Message, "volume_size_info on ") && strings.Contains(httpErr.Message, "failed - no format") {
+		return errors.Join(api.ErrResourceDoesNotExist, err)
+	}
+
+	return err
 }
