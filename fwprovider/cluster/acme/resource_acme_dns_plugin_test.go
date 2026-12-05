@@ -20,6 +20,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/hashicorp/terraform-plugin-testing/tfversion"
 	"github.com/stretchr/testify/require"
 
@@ -50,6 +51,14 @@ func TestAccResourceACMEDNSPlugin(t *testing.T) {
 							"CF_API_KEY"   = "test-api-key"
 						}
 					}`),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectSensitiveValue(
+							"proxmox_acme_dns_plugin.test_plugin",
+							tfjsonpath.New("data"),
+						),
+					},
+				},
 				Check: resource.ComposeTestCheckFunc(
 					test.ResourceAttributes("proxmox_acme_dns_plugin.test_plugin", map[string]string{
 						"plugin": pluginName,
