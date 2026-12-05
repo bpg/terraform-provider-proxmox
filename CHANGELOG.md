@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.125.2](https://github.com/bpg/terraform-provider-proxmox/compare/v0.125.1...v0.125.2) (2026-12-05)
+
+
+### Bug Fixes
+
+* **file:** keep download_file state when the datastore is unavailable ([#3346](https://github.com/bpg/terraform-provider-proxmox/issues/3346)) ([7cd7bd2](https://github.com/bpg/terraform-provider-proxmox/commit/7cd7bd2b74f5c2e6767097986bf13f6cb96a3816))
+* **network:** confirm bridge absence before removing state ([#3386](https://github.com/bpg/terraform-provider-proxmox/issues/3386)) ([f3a4b56](https://github.com/bpg/terraform-provider-proxmox/commit/f3a4b566fa852982e4101afcf9180d3aa2ed4756))
+
 ## [0.125.1](https://github.com/bpg/terraform-provider-proxmox/compare/v0.125.0...v0.125.1) (2026-12-03)
 
 
