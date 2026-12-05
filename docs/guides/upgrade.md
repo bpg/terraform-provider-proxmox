@@ -47,6 +47,14 @@ The lookup needs `Sys.Audit` on `/nodes/{node}`. The built-in roles that can man
 
 **Action required:** None for most setups. If a plan fails with `Unable to Read` and `Permission check failed (/nodes/{node}, Sys.Audit)`, add `Sys.Audit` on `/nodes/{node}` to the role of the API user or token.
 
+### Cluster options `next_id` `unique` and `enforce` not in the configuration are removed
+
+`proxmox_cluster_options` (and `proxmox_virtual_environment_cluster_options`) now manages the `unique` and `enforce` flags of the `next-id` datacenter option, added in Proxmox VE 9.3, and reads them back on refresh. If you set either flag outside Terraform, in the GUI or with `pvesh`, and your configuration sets `next_id` without it, the first plan after the upgrade shows it changing to `null`, and applying that plan removes it.
+
+Before, the flags were not read, so the plan showed nothing. They were still removed whenever an apply updated the resource, because the provider rewrites the whole `next-id` option.
+
+**Action required:** To keep the flags, add them to `next_id` before applying, for example `unique = true`.
+
 ## v0.125.0
 
 ### Disks of a running VM are moved without a shutdown
