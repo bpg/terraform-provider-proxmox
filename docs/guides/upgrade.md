@@ -47,6 +47,14 @@ The lookup needs `Sys.Audit` on `/nodes/{node}`. The built-in roles that can man
 
 **Action required:** None for most setups. If a plan fails with `Unable to Read` and `Permission check failed (/nodes/{node}, Sys.Audit)`, add `Sys.Audit` on `/nodes/{node}` to the role of the API user or token.
 
+### Node firewall `tcpflags` defaults to `false`
+
+`proxmox_node_firewall` (or `proxmox_virtual_environment_node_firewall`) has a new `tcpflags` attribute, the host option that filters illegal combinations of TCP flags. Like the resource's other options it defaults to the Proxmox VE default, `false`, and destroying the resource now removes it from the node's firewall options. Before, the provider never sent or read `tcpflags`, so a value set in the web UI or with `pvesh` was left alone.
+
+After upgrading, a node firewall that does not set `tcpflags` and whose node has `tcpflags: 1` plans an update to `tcpflags = false`, which turns the filter off. Other node firewalls show no change.
+
+**Action required:** To keep the filter on, set `tcpflags = true` before applying.
+
 ## v0.125.0
 
 ### Disks of a running VM are moved without a shutdown
