@@ -396,10 +396,9 @@ func (r *ociImageResource) Read(
 
 	err := r.read(ctx, &state)
 	if errors.Is(err, errOCIImageNotListed) {
-		// the list is filtered by the datastore's content types and can omit an image that still exists
-		var file *storage.DatastoreFileGetResponseData
-
-		file, err = r.client.Node(state.Node.ValueString()).Storage(state.Storage.ValueString()).GetDatastoreFile(ctx, state.ID.ValueString())
+		// The list is filtered by the datastore's content types and can omit a file that still exists. The volume's
+		// own GET reports a different size for some files, so it only confirms existence.
+		_, err = r.client.Node(state.Node.ValueString()).Storage(state.Storage.ValueString()).GetDatastoreFile(ctx, state.ID.ValueString())
 		if errors.Is(err, api.ErrResourceDoesNotExist) {
 			resp.Diagnostics.AddWarning(
 				"The OCI image does not exist in datastore and resource must be recreated.",
@@ -408,10 +407,6 @@ func (r *ociImageResource) Read(
 			resp.State.RemoveResource(ctx)
 
 			return
-		}
-
-		if err == nil && file.FileSize != nil {
-			state.Size = types.Int64Value(*file.FileSize)
 		}
 	}
 
