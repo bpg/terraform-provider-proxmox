@@ -299,6 +299,7 @@
       <td align="center" valign="top" width="14.28%"><a href="https://szakky.github.io/blog/"><img src="https://avatars.githubusercontent.com/u/181095899?v=4&size=100" width="100px" height="100px" alt="Shiozaki Yuya"/><br /><sub><b>Shiozaki Yuya</b></sub></a><br /><a href="https://github.com/bpg/terraform-provider-proxmox/commits?author=szakky" title="Code">💻</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/yuminn-k"><img src="https://avatars.githubusercontent.com/u/55650732?v=4&size=100" width="100px" height="100px" alt="Yumin Kim"/><br /><sub><b>Yumin Kim</b></sub></a><br /><a href="https://github.com/bpg/terraform-provider-proxmox/commits?author=yuminn-k" title="Code">💻</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/paradizelost"><img src="https://avatars.githubusercontent.com/u/22059408?v=4&size=100" width="100px" height="100px" alt="paradizelost"/><br /><sub><b>paradizelost</b></sub></a><br /><a href="https://github.com/bpg/terraform-provider-proxmox/commits?author=paradizelost" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://anvilpointsecurity.com/"><img src="https://avatars.githubusercontent.com/u/1373354?v=4&size=100" width="100px" height="100px" alt="MitchX"/><br /><sub><b>MitchX</b></sub></a><br /><a href="https://github.com/bpg/terraform-provider-proxmox/commits?author=Mitchx-Dev" title="Code">💻</a></td>
     </tr>
   </tbody>
   <tfoot>
