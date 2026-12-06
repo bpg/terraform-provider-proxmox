@@ -582,17 +582,22 @@ func (r *downloadFileResource) Read(
 	setOriginalValue := []byte(strconv.FormatInt(state.Size.ValueInt64(), 10))
 	resp.Private.SetKey(ctx, "original_state_size", setOriginalValue)
 
-	// Only a successful listing without the file proves it is gone. A failed listing (an unreachable datastore, a
-	// mount error, a timeout, an authentication error) keeps the resource in state.
+	// A failed listing (an unreachable datastore, a mount error, a timeout, an authentication error) keeps the
+	// resource in state.
 	err := r.read(ctx, &state)
 	if errors.Is(err, errFileNotListed) {
-		resp.Diagnostics.AddWarning(
-			"The file does not exist in datastore and resource must be recreated.",
-			err.Error(),
-		)
-		resp.State.RemoveResource(ctx)
+		// The list is filtered by the datastore's content types and can omit a file that still exists. The volume's
+		// own GET reports a different size for some files, so it only confirms existence.
+		_, err = r.client.Node(state.Node.ValueString()).Storage(state.Storage.ValueString()).GetDatastoreFile(ctx, state.ID.ValueString())
+		if errors.Is(err, api.ErrResourceDoesNotExist) {
+			resp.Diagnostics.AddWarning(
+				"The file does not exist in datastore and resource must be recreated.",
+				err.Error(),
+			)
+			resp.State.RemoveResource(ctx)
 
-		return
+			return
+		}
 	}
 
 	if err != nil {

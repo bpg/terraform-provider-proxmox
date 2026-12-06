@@ -356,6 +356,15 @@ func TestAccResourceDownloadFile(t *testing.T) {
 			},
 			Config: refreshConfig,
 		}, {
+			// the content list is filtered by the datastore's content types and no longer returns the file
+			PreConfig: func() { te.ExecuteNodeCommands([]string{"pvesm set " + refreshStore + " --content snippets"}) },
+			Config:    refreshConfig,
+			ConfigPlanChecks: resource.ConfigPlanChecks{
+				PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("proxmox_download_file.refresh", plancheck.ResourceActionNoop),
+				},
+			},
+		}, {
 			PreConfig:   func() { te.ExecuteNodeCommands([]string{"pvesm set " + refreshStore + " --disable 1"}) },
 			Config:      refreshConfig,
 			PlanOnly:    true,
