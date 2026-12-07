@@ -18,7 +18,9 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/statecheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/hashicorp/terraform-plugin-testing/tfversion"
@@ -207,6 +209,13 @@ func TestAccResourceACMEDNSPluginWriteOnly(t *testing.T) {
 							"CF_API_KEY"   = "test-api-key"
 						}
 					}`),
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(
+						"proxmox_acme_dns_plugin.test_plugin_wo",
+						tfjsonpath.New("data"),
+						knownvalue.Null(),
+					),
+				},
 				Check: resource.ComposeTestCheckFunc(
 					test.ResourceAttributes("proxmox_acme_dns_plugin.test_plugin_wo", map[string]string{
 						"plugin": pluginName,
@@ -218,7 +227,6 @@ func TestAccResourceACMEDNSPluginWriteOnly(t *testing.T) {
 					// Write-only data_wo must never be persisted to state, and the
 					// data mirror must stay empty when data_wo is used.
 					resource.TestCheckNoResourceAttr("proxmox_acme_dns_plugin.test_plugin_wo", "data_wo.%"),
-					resource.TestCheckNoResourceAttr("proxmox_acme_dns_plugin.test_plugin_wo", "data.%"),
 					// Behavioral proof: the write-only value actually reached the API
 					// and was stored, even though it never lands in state.
 					testCheckACMEPluginDataStored(te, pluginName, map[string]string{
@@ -258,12 +266,45 @@ func TestAccResourceACMEDNSPluginWriteOnly(t *testing.T) {
 						}
 						data_wo_version = 2
 					}`),
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(
+						"proxmox_acme_dns_plugin.test_plugin_rotate",
+						tfjsonpath.New("data"),
+						knownvalue.Null(),
+					),
+				},
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr("proxmox_acme_dns_plugin.test_plugin_rotate", "data_wo_version", "2"),
 					testCheckACMEPluginDataStored(te, fmt.Sprintf("%s-rotate", pluginName), map[string]string{
 						"CF_API_KEY": "new-key",
 					}),
 				),
+			},
+			{
+				Config: te.RenderConfig(`
+					resource "proxmox_acme_dns_plugin" "test_plugin_rotate" {
+						plugin = "{{.PluginName}}-rotate"
+						api = "cf"
+						data_wo = {
+							"CF_API_KEY" = "new-key"
+						}
+						data_wo_version = 2
+					}`),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(
+							"proxmox_acme_dns_plugin.test_plugin_rotate",
+							plancheck.ResourceActionNoop,
+						),
+					},
+				},
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(
+						"proxmox_acme_dns_plugin.test_plugin_rotate",
+						tfjsonpath.New("data"),
+						knownvalue.Null(),
+					),
+				},
 			},
 		}},
 		{"removing data_wo deletes data from PVE", []resource.TestStep{
