@@ -208,6 +208,7 @@ func TestAccResourceACMEDNSPluginWriteOnly(t *testing.T) {
 							"CF_API_EMAIL" = "test@example.com"
 							"CF_API_KEY"   = "test-api-key"
 						}
+						data_wo_version = 1
 					}`),
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(
@@ -348,6 +349,19 @@ func TestAccResourceACMEDNSPluginWriteOnly(t *testing.T) {
 				ExpectError: regexp.MustCompile(`Attribute "data_wo" must be specified when "data_wo_version" is specified`),
 			},
 		}},
+		{"data_wo requires data_wo_version", []resource.TestStep{
+			{
+				Config: te.RenderConfig(`
+					resource "proxmox_acme_dns_plugin" "test_plugin_noversion" {
+						plugin = "{{.PluginName}}-noversion"
+						api = "cf"
+						data_wo = {
+							"CF_API_KEY" = "test-api-key"
+						}
+					}`),
+				ExpectError: regexp.MustCompile(`These attributes must be configured together: \[data_wo,data_wo_version\]`),
+			},
+		}},
 		{"data and data_wo are mutually exclusive", []resource.TestStep{
 			{
 				Config: te.RenderConfig(`
@@ -360,6 +374,7 @@ func TestAccResourceACMEDNSPluginWriteOnly(t *testing.T) {
 						data_wo = {
 							"CF_API_KEY" = "test-api-key"
 						}
+						data_wo_version = 1
 					}`),
 				ExpectError: regexp.MustCompile(`These attributes cannot be configured together: \[data,data_wo\]`),
 			},
