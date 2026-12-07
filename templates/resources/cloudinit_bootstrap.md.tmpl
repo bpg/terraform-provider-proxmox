@@ -16,7 +16,8 @@ description: |-
 Creation checks these before uploading anything, and fails without changing the VM if one is missing:
 
 - The VM is stopped: create it with `started = false`.
-- The guest agent is enabled (`agent { enabled = true }`).
+- The guest agent is enabled (`agent { enabled = true }`), unless `wait_for = "poweroff"`.
+- With `wait_for = "poweroff"`: the VM allows reboots (Proxmox's `reboot` option isn't `0`) and isn't managed by HA, because either would stop or start the VM behind the resource's back.
 - `interface` (default `ide0`) is a free slot or an empty CD-ROM (`cdrom { interface = "ide0" file_id = "none" }`). On a free slot an empty CD-ROM stays after the bootstrap. Avoid `ide3` when the VM has no `cdrom` block: the VM resource manages that slot by default and removes the leftover CD-ROM on the next apply.
 - The VM has no Proxmox cloud-init drive (no `initialization` block). For a clone of a template that has one, replace the drive with an empty CD-ROM on the same slot and set `interface` to it.
 
@@ -24,8 +25,10 @@ It also needs, without checking:
 
 - `lifecycle { ignore_changes = [started] }` on the VM; otherwise the next apply stops it again.
 - `qemu-guest-agent` installed in the guest. Installing it from the same `user_data` works; without it, the bootstrap waits for `timeout` and fails.
-- A Linux guest with cloud-init. cloudbase-init (Windows) doesn't write the result file the resource waits for, so the bootstrap times out.
+- A Linux guest with cloud-init. cloudbase-init (Windows) doesn't write the result file the resource waits for, so the bootstrap times out; use [`wait_for = "poweroff"`](#guests-without-the-guest-agent) instead.
 - A guest agent that can read `/run/cloud-init/result.json`. RHEL-family images (RHEL, Rocky, AlmaLinux) block that by default; see [RHEL-family guests](#rhel-family-guests).
+
+With `wait_for = "poweroff"` the last three don't apply; `user_data` must power the guest off instead.
 
 ## How it works
 
@@ -58,6 +61,41 @@ runcmd:
 Until `runcmd` restarts the agent, `TF_LOG=DEBUG` shows the "has been disabled" error while the resource keeps polling; that's expected.
 
 This weakens the guest's hardening for the VM's lifetime: Proxmox users allowed to use the guest agent's file commands on the VM, including the provider's API token, can read every file SELinux doesn't treat as security-sensitive, such as the copy of `user_data` under `/var/lib/cloud`. Keep SELinux enforcing, and don't allow `guest-file-write`.
+
+## Guests without the guest agent
+
+With `wait_for = "poweroff"` the resource doesn't use the guest agent: it waits until the guest powers itself off, then ejects and deletes the seed ISO and starts the VM again. Use it for Windows with cloudbase-init, or any guest whose agent can't read cloud-init's result.
+
+`user_data` must end by powering the guest off. With cloud-init:
+
+```yaml
+#cloud-config
+power_state:
+  mode: poweroff
+```
+
+cloudbase-init reads the seed only with the NoCloud service enabled, which its installer doesn't do. Set it in `cloudbase-init.conf` (and `cloudbase-init-unattend.conf` if the template uses it) before generalizing the template:
+
+```ini
+[DEFAULT]
+metadata_services=cloudbaseinit.metadata.services.nocloudservice.NoCloudConfigDriveService
+```
+
+Otherwise cloudbase-init ignores the seed, the guest never powers off, and the bootstrap waits for `timeout`. Then end a PowerShell script with a delayed shutdown, so cloudbase-init can finish its remaining plugins before Windows goes down:
+
+```powershell
+#ps1_sysnative
+# ... your setup ...
+shutdown /s /t 60
+```
+
+What changes compared to the default:
+
+- Success means the guest powered off. Errors in `user_data` aren't detected, so make a failure visible some other way, e.g. by not powering off, which times out.
+- The IPv4 wait is skipped: `ipv4_addresses` starts empty and refreshes fill it in once a guest agent reports addresses.
+- If the VM can't be started again afterwards, creation only warns: the VM is bootstrapped, so start it by hand instead of replacing it.
+- The wait only ends with a power-off, so don't bootstrap a stopped VM that was bootstrapped before: its guest won't run the seed or power off again, and the wait runs until `timeout`.
+- A stop while Proxmox holds a lock on the VM (a stop-mode backup, a migration) doesn't count as the guest's power-off.
 
 {{ if .HasExample -}}
 ## Example Usage
@@ -94,8 +132,9 @@ resource "proxmox_cloudinit_bootstrap" "example" {
 | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A requirement above is missing                                 | Fix the VM's configuration and apply again. Nothing was uploaded or changed.                                                                                                                                                     |
 | cloud-init reported errors, or the wait timed out              | The ISO stays attached for debugging (`seed_file_id` names it) and the resource is tainted. Replace the VM to bootstrap it again; the replacement removes the ISO. While a local ISO is attached, the VM can't be migrated.       |
+| The guest never powered off (`wait_for = "poweroff"`)          | Same as a timeout: the ISO stays attached and the resource is tainted. Check that `user_data` ends by powering off, then replace the VM.                                                                                          |
 | The VM is already running                                      | cloud-init won't apply a seed on a later boot, so replace the VM. Don't stop it and apply again: a second boot doesn't run cloud-init's setup again, so the bootstrap could report success.                                       |
-| "Unable to Remove Seed ISO" after cloud-init finished          | The VM is bootstrapped. Don't replace it or apply again: eject and delete the ISO by hand as the error says, then run `untaint` on this resource.                                                                                |
+| "Unable to Remove Seed ISO" after cloud-init finished          | The VM is bootstrapped. Don't replace it or apply again: eject and delete the ISO by hand as the error says (with `wait_for = "poweroff"`, also start the VM), then run `untaint` on this resource.                               |
 | The VM was deleted outside Terraform                           | Refresh removes the bootstrap from state, so it is created again with the VM. A seed ISO that a failed bootstrap left is not deleted then; refresh warns about it.                                                               |
 
 cloud-init only reports the errors of its last boot. An error before a reboot it triggers itself (e.g. `package_reboot_if_required` after a failed package install) is not reported; check `/var/log/cloud-init.log` in the guest if a bootstrapped VM looks incomplete.

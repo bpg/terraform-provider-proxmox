@@ -35,6 +35,7 @@ import (
 	"github.com/bpg/terraform-provider-proxmox/proxmox/api"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/nodes/storage"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/nodes/vms"
+	proxmoxtypes "github.com/bpg/terraform-provider-proxmox/proxmox/types"
 )
 
 const vmAddr = "proxmox_virtual_environment_vm.test"
@@ -191,9 +192,13 @@ const networkConfig = `network_config = yamlencode({
 
 // bootstrapConfig renders the bootstrap; extra is added verbatim, timeout 0 keeps the default.
 func bootstrapConfig(extraRuncmd string, timeout int, extra string) string {
-	t := extra
+	return bootstrapConfigWith(fmt.Sprintf(userData, extraRuncmd), timeout, extra)
+}
+
+// bootstrapConfigWith is bootstrapConfig with the user_data expression given verbatim.
+func bootstrapConfigWith(userData string, timeout int, extra string) string {
 	if timeout != 0 {
-		t += fmt.Sprintf("\n  timeout = %d", timeout)
+		extra += fmt.Sprintf("\n  timeout = %d", timeout)
 	}
 
 	return fmt.Sprintf(`
@@ -203,7 +208,49 @@ resource "proxmox_cloudinit_bootstrap" "test" {
   user_data    = %s
   %s
 }
-`, fmt.Sprintf(userData, extraRuncmd), t)
+`, userData, extra)
+}
+
+// powerOffUserData powers the guest off once cloud-init is done, as wait_for = "poweroff" needs.
+const powerOffUserData = `<<-EOT
+    #cloud-config
+    power_state:
+      mode: poweroff
+  EOT`
+
+// noPowerOffUserData never powers the guest off.
+const noPowerOffUserData = `<<-EOT
+    #cloud-config
+    runcmd:
+      - [echo, "no power-off"]
+  EOT`
+
+// powerOff sets the bootstrap's wait_for to poweroff.
+const powerOff = `wait_for = "poweroff"`
+
+// haConfig puts the test VM under HA, stopped so HA doesn't start it.
+const haConfig = `
+resource "proxmox_haresource" "test" {
+  resource_id = "vm:${proxmox_virtual_environment_vm.test.vm_id}"
+  state       = "stopped"
+}
+`
+
+// setAllowReboot sets the VM's reboot option, which the VM resource doesn't manage.
+func setAllowReboot(t *testing.T, te *test.Environment, allow bool) {
+	t.Helper()
+
+	_, vm := testVM(t, te)
+	v := proxmoxtypes.CustomBool(allow)
+
+	require.NoError(t, vm.UpdateVM(context.Background(), &vms.UpdateRequestBody{AllowReboot: &v}))
+}
+
+// haAvailable reports whether the cluster answers HA requests.
+func haAvailable(te *test.Environment) bool {
+	_, err := te.ClusterClient().HA().Resources().List(context.Background(), nil)
+
+	return err == nil
 }
 
 // seedName is the default seed ISO name for a VM.
@@ -938,6 +985,108 @@ func TestAccResourceCloudInitBootstrap(t *testing.T) {
 				Check:  checkCleanedUp(te, te.NodeName),
 			}}
 		}},
+		{"poweroff bootstraps a VM without the guest agent", func(t *testing.T, te *test.Environment) []resource.TestStep {
+			t.Helper()
+
+			vm := vmConfigWith(te, te.NodeName, vmOpts{noAgent: true})
+
+			return []resource.TestStep{{
+				Config:      vm + bootstrapConfigWith(powerOffUserData, 0, `wait_for = "shutdown"`),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`value must be one of`),
+			}, {
+				// The guest's power-off is the only signal: there's no agent to read cloud-init's result or IPs.
+				Config: vm + bootstrapConfigWith(powerOffUserData, 0, powerOff),
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(bootstrapAddr, tfjsonpath.New("ipv4_addresses"), knownvalue.MapSizeExact(0)),
+					statecheck.ExpectKnownValue(bootstrapAddr, tfjsonpath.New("wait_for"), knownvalue.StringExact("poweroff")),
+				},
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				// Started again, with the seed ejected and deleted.
+				Check: resource.ComposeTestCheckFunc(
+					checkCleanedUp(te, te.NodeName),
+					checkSeedRecorded(false),
+				),
+			}, {
+				// Changing wait_for afterwards only updates state; the VM isn't touched.
+				Config: vm + bootstrapConfigWith(powerOffUserData, 0, ""),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(bootstrapAddr, plancheck.ResourceActionUpdate),
+						plancheck.ExpectResourceAction(vmAddr, plancheck.ResourceActionNoop),
+					},
+				},
+				Check: resource.ComposeTestCheckFunc(
+					checkCleanedUp(te, te.NodeName),
+					resource.TestCheckNoResourceAttr(bootstrapAddr, "wait_for"),
+				),
+			}}
+		}},
+		{"poweroff refuses VMs it can't wait for, and times out", func(t *testing.T, te *test.Environment) []resource.TestStep {
+			t.Helper()
+
+			vm := vmConfigWith(te, te.NodeName, vmOpts{noAgent: true})
+			cfg := func(userData string, timeout int, extra string) string {
+				return vm + bootstrapConfigWith(userData, timeout, powerOff+"\n  "+extra)
+			}
+
+			steps := []resource.TestStep{{
+				Config: vm,
+			}, {
+				// With reboot = 0, a guest reboot stops the VM and would pass for the power-off.
+				PreConfig:   func() { setAllowReboot(t, te, false) },
+				Config:      cfg(powerOffUserData, 0, ""),
+				ExpectError: regexp.MustCompile(`has\s+reboot\s+set\s+to\s+0`),
+			}}
+
+			if haAvailable(te) {
+				steps = append(steps, resource.TestStep{
+					// HA could start the VM again right after the power-off.
+					PreConfig:   func() { requireNoSeed(t, te); setAllowReboot(t, te, true) },
+					Config:      cfg(powerOffUserData, 0, "depends_on = [proxmox_haresource.test]") + haConfig,
+					ExpectError: regexp.MustCompile(`is\s+managed\s+by\s+HA`),
+				}, resource.TestStep{
+					Config: vm,
+				})
+			}
+
+			return append(steps, resource.TestStep{
+				// A guest that never powers off times out with what user_data is missing, and keeps the seed attached.
+				PreConfig:   func() { requireNoSeed(t, te); setAllowReboot(t, te, true) },
+				Config:      cfg(noPowerOffUserData, 90, ""),
+				ExpectError: regexp.MustCompile(`timed\s+out\s+after\s+1m30s\s+waiting\s+for\s+the\s+guest\s+to\s+power\s+off.\s+user_data\s+must\s+end\s+by\s+powering`),
+			}, resource.TestStep{
+				PreConfig:          func() { requireSeedAttached(t, te) },
+				RefreshState:       true,
+				ExpectNonEmptyPlan: true,
+				Check:              checkSeedRecorded(true),
+			}, resource.TestStep{
+				Config: vm,
+				Check:  checkCleanedUp(te, te.NodeName),
+			})
+		}},
+		{"upgrade from the released provider plans no changes", func(t *testing.T, te *test.Environment) []resource.TestStep {
+			t.Helper()
+
+			cfg := vmConfig(te, te.NodeName) + bootstrapConfig("", 0, "")
+
+			return []resource.TestStep{{
+				// The last release without wait_for.
+				ExternalProviders: map[string]resource.ExternalProvider{
+					"proxmox": {Source: "bpg/proxmox", VersionConstraint: "0.125.1"},
+				},
+				Config: cfg,
+				Check:  checkCleanedUp(te, te.NodeName),
+			}, {
+				ProtoV6ProviderFactories: te.AccProviders,
+				Config:                   cfg,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+			}}
+		}},
 		{"two bootstraps sharing a seed name", func(t *testing.T, te *test.Environment) []resource.TestStep {
 			t.Helper()
 
@@ -1105,10 +1254,13 @@ resource "proxmox_cloudinit_bootstrap" "test" {
 			// Own VM IDs too: a VM deleted outside Terraform frees its ID, and another subtest's VM must not get it.
 			te.AddTemplateVars(map[string]any{"TestVMID": 100000 + rand.IntN(899000)})
 
-			resource.ParallelTest(t, resource.TestCase{
-				ProtoV6ProviderFactories: te.AccProviders,
-				Steps:                    tt.steps(t, te),
-			})
+			tc := resource.TestCase{Steps: tt.steps(t, te)}
+			// Steps that start on a released provider name their providers themselves.
+			if len(tc.Steps[0].ExternalProviders) == 0 {
+				tc.ProtoV6ProviderFactories = te.AccProviders
+			}
+
+			resource.ParallelTest(t, tc)
 		})
 	}
 }

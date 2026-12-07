@@ -134,14 +134,28 @@ func (r *bootstrapResource) Schema(
 				"The `network-config` file contents (network config version 1 or 2).", false),
 			"vendor_data": contentString("The vendor-data file contents.", "The `vendor-data` file contents.", false),
 			"timeout": schema.Int64Attribute{
-				Description: "How long to wait for cloud-init to finish, in seconds.",
-				MarkdownDescription: "How long to wait for cloud-init to finish, in seconds. Defaults to `1800`. After a " +
+				Description: "How long to wait for cloud-init to finish, or for the guest to power off, in seconds.",
+				MarkdownDescription: "How long to wait for cloud-init to finish (or, with `wait_for = \"poweroff\"`, for " +
+					"the guest to power off), in seconds. Defaults to `1800`. After a " +
 					"timeout the seed ISO stays attached; while it is on a local datastore, the VM can't be migrated. Replacing the " +
 					"VM removes it.",
 				Optional:   true,
 				Computed:   true,
 				Default:    int64default.StaticInt64(1800),
 				Validators: []validator.Int64{int64validator.AtLeast(1)},
+			},
+			"wait_for": schema.StringAttribute{
+				Description: "How to tell that the bootstrap finished: guest_agent (the default) or poweroff.",
+				MarkdownDescription: "How to tell that the bootstrap finished. Unset or `guest_agent`: read cloud-init's " +
+					"result through the QEMU guest agent, and fail if cloud-init reported errors. `poweroff`: wait for the " +
+					"guest to power itself off, without the guest agent, then remove the seed ISO and start the VM again. " +
+					"`user_data` must end by powering the guest off, errors in it aren't detected, and the IPv4 wait is " +
+					"skipped. Use it for guests without a working agent, such as Windows with cloudbase-init. Changing it " +
+					"after creation has no effect.",
+				Optional: true,
+				Validators: []validator.String{
+					stringvalidator.OneOf(waitForGuestAgent, waitForPowerOff),
+				},
 			},
 			"node_name": schema.StringAttribute{
 				Description: "The node the VM was last seen on.",
@@ -201,6 +215,11 @@ const isoFileNameMsg = "must end in .iso and use only letters, digits, '.', '_' 
 // cdromInterfaceRE is the slot range the cdrom block accepts (qemu-server: MAX_IDE_DISKS=4, MAX_SATA_DISKS=6,
 // MAX_SCSI_DISKS=31).
 var cdromInterfaceRE = regexp.MustCompile(`^(ide[0-3]|sata[0-5]|scsi([0-9]|[12][0-9]|30))$`)
+
+const (
+	waitForGuestAgent = "guest_agent"
+	waitForPowerOff   = "poweroff"
+)
 
 func seedVolumeID(datastore, fileName string) string {
 	return datastore + ":" + storage.ContentTypeISO + "/" + fileName
@@ -361,7 +380,9 @@ func (r *bootstrapResource) bootstrap(ctx context.Context, m *bootstrapModel, di
 		return none, err
 	}
 
-	if err := checkVMConfig(cfg, vmID, iface); err != nil {
+	poweroff := m.WaitFor.ValueString() == waitForPowerOff
+
+	if err := checkVMConfig(cfg, status, vmID, iface, poweroff); err != nil {
 		return none, fmt.Errorf("%w. Nothing was changed", err)
 	}
 
@@ -390,18 +411,39 @@ func (r *bootstrapResource) bootstrap(ctx context.Context, m *bootstrapModel, di
 
 	res.AddDiagsAsWarnings(diags, fmt.Sprintf("Warnings While Starting VM %d", vmID))
 
-	if err := waitForCloudInit(ctx, vm, time.Duration(m.Timeout.ValueInt64())*time.Second); err != nil {
+	wait, done, start := waitForCloudInit, "cloud-init finished", ""
+	if poweroff {
+		wait, done, start = waitForGuestPowerOff, "the guest powered off", ", start the VM"
+	}
+
+	if err := wait(ctx, vm, time.Duration(m.Timeout.ValueInt64())*time.Second); err != nil {
 		return none, fmt.Errorf("%w; the seed ISO is left attached for debugging. cloud-init applies the seed "+
 			"only on a VM's first boot, so replace the VM to bootstrap it again", err)
 	}
 
+	// In poweroff mode this runs before the start, so the guest never boots with the seed again.
 	if err := r.removeSeedISO(ctx, vm, datastoreClient, iface, volID, diags); err != nil {
-		return none, &seedCleanupError{fmt.Errorf("cloud-init finished and VM %d is bootstrapped; only removing "+
-			"%s failed: %w. Don't replace the VM and don't apply yet: %s, then run untaint on this resource",
-			vmID, volID, err, manualCleanup(nodeName, vmID, iface, volID))}
+		return none, &seedCleanupError{fmt.Errorf("%s and VM %d is bootstrapped; only removing "+
+			"%s failed: %w. Don't replace the VM and don't apply yet: %s%s, then run untaint on this resource",
+			done, vmID, volID, err, manualCleanup(nodeName, vmID, iface, volID), start)}
 	}
 
 	m.SeedFileID = types.StringNull()
+
+	if poweroff {
+		// The VM is bootstrapped by now, so a failed start only warns: failing would taint it and replace a good VM. The
+		// agent may be missing, so ipv4_addresses starts empty and refresh fills it in once an agent reports addresses.
+		res := vm.StartVM(ctx, int(m.Timeout.ValueInt64()))
+		if err := res.Err(); err != nil {
+			diags.AddWarning(fmt.Sprintf("Unable to Start VM %d", vmID),
+				fmt.Sprintf("The guest powered off, so VM %d is bootstrapped and its seed ISO is removed, but starting it "+
+					"again failed: %s. Start it by hand; don't replace it.", vmID, err))
+		} else {
+			res.AddDiagsAsWarnings(diags, fmt.Sprintf("Warnings While Starting VM %d", vmID))
+		}
+
+		return emptyIPv4Map(), nil
+	}
 
 	// The VM is bootstrapped by now, so missing addresses only warn: failing would taint it and replace a good VM.
 	ips, complete, err := waitForIPv4Addresses(ctx, vm)
@@ -462,13 +504,24 @@ func (r *bootstrapResource) uploadSeed(
 	return uploadISO(ctx, r.client, datastoreClient, files, m.FileName.ValueString())
 }
 
-// checkVMConfig fails before anything is uploaded when the bootstrap can't work: the wait needs the guest agent, and
-// attaching the seed replaces whatever is on iface. A free slot is fine, PVE creates the CD-ROM there.
-func checkVMConfig(cfg *vms.GetResponseData, vmID int64, iface string) error {
-	if cfg.Agent == nil || cfg.Agent.Enabled == nil || !bool(*cfg.Agent.Enabled) {
+// checkVMConfig fails before anything is uploaded when the bootstrap can't work: the agent wait needs the guest agent,
+// the power-off wait needs a power-off to mean the guest finished, and attaching the seed replaces whatever is on
+// iface. A free slot is fine, PVE creates the CD-ROM there.
+func checkVMConfig(cfg *vms.GetResponseData, status *vms.GetStatusResponseData, vmID int64, iface string, poweroff bool) error {
+	switch {
+	case poweroff && cfg.AllowReboot != nil && !bool(*cfg.AllowReboot):
+		return fmt.Errorf("VM %d has reboot set to 0, so Proxmox stops it when the guest reboots, and a reboot during "+
+			"the bootstrap would look like the power-off that wait_for = \"poweroff\" waits for. Allow reboots (qm set %d "+
+			"--reboot 1), then apply again", vmID, vmID)
+	case poweroff && status.HA != nil && bool(status.HA.Managed):
+		return fmt.Errorf("VM %d is managed by HA, which starts it on its own schedule and can start it again as soon "+
+			"as the guest powers off, so "+
+			"wait_for = \"poweroff\" can't tell when the bootstrap finished. Add the VM to HA after the bootstrap "+
+			"(depends_on this resource), then apply again", vmID)
+	case !poweroff && (cfg.Agent == nil || cfg.Agent.Enabled == nil || !bool(*cfg.Agent.Enabled)):
 		return fmt.Errorf("the QEMU guest agent is disabled on VM %d, and this resource reads cloud-init's result "+
 			"through it. Add agent { enabled = true } to the VM and install qemu-guest-agent in the guest (user_data "+
-			"can do it), then apply again", vmID)
+			"can do it), then apply again. For a guest without the agent, set wait_for = \"poweroff\" instead", vmID)
 	}
 
 	for slot, dev := range cfg.StorageDevices {
