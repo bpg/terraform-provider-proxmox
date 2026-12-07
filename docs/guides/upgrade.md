@@ -47,6 +47,21 @@ The lookup needs `Sys.Audit` on `/nodes/{node}`. The built-in roles that can man
 
 **Action required:** None for most setups. If a plan fails with `Unable to Read` and `Permission check failed (/nodes/{node}, Sys.Audit)`, add `Sys.Audit` on `/nodes/{node}` to the role of the API user or token.
 
+### `data` of the ACME plugin data sources is sensitive
+
+The `data` attribute of `proxmox_acme_plugin` and `proxmox_acme_plugins` (and of the `proxmox_virtual_environment_*` names) holds the credentials of the DNS provider. It is now marked sensitive, so `plan` and `apply` show `(sensitive value)` in place of the values.
+
+An output that returns the data source, its `plugins` list or `data` now fails at plan with `Output refers to sensitive values`. The examples in the documentation of these data sources had such an output. A `for_each` over `data` is rejected too.
+
+**Action required:** Add `sensitive = true` to outputs that return these values:
+
+```terraform
+output "data_proxmox_acme_plugin" {
+  value     = data.proxmox_acme_plugin.example
+  sensitive = true
+}
+```
+
 ## v0.125.0
 
 ### Disks of a running VM are moved without a shutdown
