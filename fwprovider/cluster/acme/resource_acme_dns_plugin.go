@@ -175,6 +175,10 @@ func (r *acmePluginResource) Create(ctx context.Context, req resource.CreateRequ
 		return
 	}
 
+	if !dataWO.IsNull() {
+		plan.Data = types.MapNull(types.StringType)
+	}
+
 	createRequest := &plugins.ACMEPluginsCreateRequestBody{}
 	createRequest.Plugin = plan.Plugin.ValueString()
 	createRequest.Type = "dns"
@@ -298,6 +302,10 @@ func (r *acmePluginResource) Update(ctx context.Context, req resource.UpdateRequ
 
 	if resp.Diagnostics.HasError() {
 		return
+	}
+
+	if !dataWO.IsNull() {
+		plan.Data = types.MapNull(types.StringType)
 	}
 
 	updateRequest := &plugins.ACMEPluginsUpdateRequestBody{}
