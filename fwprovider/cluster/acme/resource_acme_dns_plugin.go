@@ -81,6 +81,7 @@ func (r *acmePluginResource) Schema(
 					"Pair with `data_wo_version` to push rotated values.",
 				Optional:    true,
 				WriteOnly:   true,
+				Sensitive:   true,
 				ElementType: types.StringType,
 			},
 			"data_wo_version": schema.Int64Attribute{
@@ -173,6 +174,10 @@ func (r *acmePluginResource) Create(ctx context.Context, req resource.CreateRequ
 
 	if resp.Diagnostics.HasError() {
 		return
+	}
+
+	if !dataWO.IsNull() {
+		plan.Data = types.MapNull(types.StringType)
 	}
 
 	createRequest := &plugins.ACMEPluginsCreateRequestBody{}
@@ -298,6 +303,10 @@ func (r *acmePluginResource) Update(ctx context.Context, req resource.UpdateRequ
 
 	if resp.Diagnostics.HasError() {
 		return
+	}
+
+	if !dataWO.IsNull() {
+		plan.Data = types.MapNull(types.StringType)
 	}
 
 	updateRequest := &plugins.ACMEPluginsUpdateRequestBody{}
