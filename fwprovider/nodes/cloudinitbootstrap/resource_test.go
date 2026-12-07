@@ -911,6 +911,33 @@ func TestAccResourceCloudInitBootstrap(t *testing.T) {
 				),
 			}}
 		}},
+		{"blocked file reads time out with a hint", func(t *testing.T, te *test.Environment) []resource.TestStep {
+			t.Helper()
+
+			// As RHEL's qemu-ga allow-list does, the agent refuses to open files, so cloud-init's result can't be read.
+			blockFiles := `- [echo, blocked]
+    write_files:
+      - path: /etc/qemu/qemu-ga.conf
+        content: |
+          [general]
+          block-rpcs=guest-file-open`
+
+			// Long enough for the agent to be installed and started, so the last error is the blocked command.
+			cfg := vmConfig(te, te.NodeName) + bootstrapConfig(blockFiles, 360, "")
+
+			return []resource.TestStep{{
+				Config:      cfg,
+				ExpectError: regexp.MustCompile(`Allow\s+guest-file-open,\s+guest-file-read\s+and\s+guest-file-close\s+in\s+the\s+guest`),
+			}, {
+				PreConfig:          func() { requireSeedAttached(t, te) },
+				RefreshState:       true,
+				ExpectNonEmptyPlan: true,
+				Check:              checkSeedRecorded(true),
+			}, {
+				Config: vmConfig(te, te.NodeName),
+				Check:  checkCleanedUp(te, te.NodeName),
+			}}
+		}},
 		{"two bootstraps sharing a seed name", func(t *testing.T, te *test.Environment) []resource.TestStep {
 			t.Helper()
 

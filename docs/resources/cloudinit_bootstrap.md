@@ -24,6 +24,8 @@ It also needs, without checking:
 
 - `lifecycle { ignore_changes = [started] }` on the VM; otherwise the next apply stops it again.
 - `qemu-guest-agent` installed in the guest. Installing it from the same `user_data` works; without it, the bootstrap waits for `timeout` and fails.
+- A Linux guest with cloud-init. cloudbase-init (Windows) doesn't write the result file the resource waits for, so the bootstrap times out.
+- A guest agent that can read `/run/cloud-init/result.json`. RHEL-family images (RHEL, Rocky, AlmaLinux) block that by default; see [RHEL-family guests](#rhel-family-guests).
 
 ## How it works
 
@@ -31,9 +33,31 @@ On create, the resource looks up the VM's node, builds the [NoCloud](https://doc
 
 Afterwards it waits up to 2 minutes for every network device to get an IPv4 address. If an address is still missing, or the agent doesn't report the network interfaces, creation only warns: `ipv4_addresses` is incomplete or empty, and later refreshes fill it in.
 
-The resource never overwrites or deletes a file it didn't upload. If `file_name` already exists on the datastore, creation fails. A custom `file_name` must be unique on the datastore across all configurations that bootstrap VMs there; the default name is unique per VM ID.
+The resource never overwrites or deletes a file it didn't upload. If `file_name` already exists on the datastore, creation fails. A custom `file_name` must be unique on the datastore across all configurations that bootstrap VMs there. The default name is unique per VM ID within one cluster; when several clusters share an ISO datastore, set `file_name` to a name unique across them, e.g. one that includes the cluster name.
 
 `node_name` records the node the VM was last seen on and follows migrations. If the cluster's resource list misses the VM (it can lag behind a VM created moments ago on another node), the VM's config is read on that node, and the VM counts as gone only when that read misses too.
+
+## RHEL-family guests
+
+RHEL, Rocky Linux and AlmaLinux images block the guest agent from reading `/run/cloud-init/result.json` twice, so the bootstrap waits for `timeout` and fails:
+
+- `/etc/sysconfig/qemu-ga` keeps `guest-file-open`, `guest-file-read` and `guest-file-close` from the agent: version 9 and later leave them out of the allow-list in `FILTER_RPC_ARGS`, version 8 lists them in `BLACKLIST_RPC`. The agent answers `Command guest-file-open has been disabled`.
+- SELinux denies the agent the file: `failed to open file '/run/cloud-init/result.json' (mode: 'r'): Permission denied`.
+
+Adding this to `user_data` lifts both; each `sed` changes nothing on the other version. `runcmd` runs before cloud-init writes its result, and the changes persist across reboots:
+
+```yaml
+#cloud-config
+runcmd:
+  - sed -i -E '/^FILTER_RPC_ARGS=/ s/--allow-rpcs=/--allow-rpcs=guest-file-open,guest-file-read,guest-file-close,/' /etc/sysconfig/qemu-ga
+  - sed -i -E '/^BLACKLIST_RPC=/ s/guest-file-(open|read|close),//g' /etc/sysconfig/qemu-ga
+  - setsebool -P virt_qemu_ga_read_nonsecurity_files on
+  - systemctl restart qemu-guest-agent
+```
+
+Until `runcmd` restarts the agent, `TF_LOG=DEBUG` shows the "has been disabled" error while the resource keeps polling; that's expected.
+
+This weakens the guest's hardening for the VM's lifetime: Proxmox users allowed to use the guest agent's file commands on the VM, including the provider's API token, can read every file SELinux doesn't treat as security-sensitive, such as the copy of `user_data` under `/var/lib/cloud`. Keep SELinux enforcing, and don't allow `guest-file-write`.
 
 ## Example Usage
 
@@ -232,11 +256,11 @@ Seed contents are stored in Terraform state and inside the guest under `/var/lib
 
 ### Optional
 
-- `file_name` (String) The file name of the temporary seed ISO on `datastore_id`. Defaults to `cloudinit-bootstrap-<vm_id>.iso`. It must end in `.iso` and use only letters, digits, `.`, `_` and `-` (Proxmox would rename other characters). Creation fails if a file with this name already exists on the datastore. A custom name must be unique on the datastore across all configurations that bootstrap VMs there.
+- `file_name` (String) The file name of the temporary seed ISO on `datastore_id`. Defaults to `cloudinit-bootstrap-<vm_id>.iso`. It must end in `.iso` and use only letters, digits, `.`, `_` and `-` (Proxmox would rename other characters). Creation fails if a file with this name already exists on the datastore. A custom name must be unique on the datastore across all configurations that bootstrap VMs there. The default is unique per VM ID only within one cluster: set a custom name when several clusters share the datastore.
 - `interface` (String) The slot to attach the seed ISO to, one of `ide[0-3]`, `sata[0-5]` or `scsi[0-30]`. Defaults to `ide0`. The slot must be free or hold an empty CD-ROM (`file_id = "none"`); on a free slot an empty CD-ROM stays after the bootstrap. Creation fails if the slot holds a disk or an ISO. Avoid `ide3` when the VM has no `cdrom` block: the VM resource manages that slot by default and removes the leftover CD-ROM on the next apply.
 - `meta_data` (String, Sensitive) The `meta-data` file contents. Defaults to `instance-id` and `local-hostname` set to the VM name.
 - `network_config` (String, Sensitive) The `network-config` file contents (network config version 1 or 2).
-- `timeout` (Number) How long to wait for cloud-init to finish, in seconds. Defaults to `1800`.
+- `timeout` (Number) How long to wait for cloud-init to finish, in seconds. Defaults to `1800`. After a timeout the seed ISO stays attached; while it is on a local datastore, the VM can't be migrated. Replacing the VM removes it.
 - `vendor_data` (String, Sensitive) The `vendor-data` file contents.
 
 ### Read-Only

@@ -111,6 +111,27 @@ func isPermanentAgentError(err error) bool {
 	return strings.Contains(err.Error(), "No QEMU guest agent configured")
 }
 
+// agentFileHint explains a guest that refuses to let the agent read cloud-init's result, as RHEL-family images do by
+// default. The errors stay retried: both show up briefly on a working guest, until user_data restarts the agent.
+func agentFileHint(err error) string {
+	msg := err.Error()
+
+	switch {
+	// qemu-ga's wording for a command left out of --allow-rpcs or listed in block-rpcs, in every version.
+	case strings.Contains(msg, "has been disabled"):
+		return ". The guest agent refuses the file commands this resource reads cloud-init's result with. Allow " +
+			"guest-file-open, guest-file-read and guest-file-close in the guest: RHEL-family images block them in " +
+			"/etc/sysconfig/qemu-ga (FILTER_RPC_ARGS, or BLACKLIST_RPC on version 8), other images may with block-rpcs " +
+			"in /etc/qemu/qemu-ga.conf. The resource documentation has a user_data example for RHEL-family images"
+	case strings.Contains(msg, "Permission denied"):
+		return ". On SELinux guests (RHEL family), the guest agent may not read " + cloudInitResultPath + " until " +
+			"`setsebool -P virt_qemu_ga_read_nonsecurity_files on` is run in the guest. The resource documentation has " +
+			"a user_data example for RHEL-family images"
+	default:
+		return ""
+	}
+}
+
 // waitForCloudInit polls the guest until cloud-init has written its result file.
 func waitForCloudInit(ctx context.Context, vm *vms.Client, timeout time.Duration) error {
 	pollCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -155,7 +176,7 @@ func waitForCloudInit(ctx context.Context, vm *vms.Client, timeout time.Duration
 		return fmt.Errorf("timed out after %s waiting for cloud-init to finish: the guest agent never answered (last "+
 			"error: %w). Check that qemu-guest-agent is installed and started in the guest, e.g. by user_data", timeout, lastErr)
 	case pollCtx.Err() != nil:
-		return fmt.Errorf("timed out after %s waiting for cloud-init to finish (last error: %w)", timeout, lastErr)
+		return fmt.Errorf("timed out after %s waiting for cloud-init to finish (last error: %w)%s", timeout, lastErr, agentFileHint(lastErr))
 	default:
 		return fmt.Errorf("unable to read the cloud-init result: %w", err)
 	}
