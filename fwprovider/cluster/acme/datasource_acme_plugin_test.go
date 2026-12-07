@@ -15,6 +15,8 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/statecheck"
+	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/test"
 )
@@ -46,6 +48,12 @@ func TestAccDatasourceACMEPlugin(t *testing.T) {
 						plugin = "{{.PluginName}}"
 					}
 				`),
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectSensitiveValue(
+						"data.proxmox_acme_plugin.test",
+						tfjsonpath.New("data"),
+					),
+				},
 				Check: resource.ComposeTestCheckFunc(
 					test.ResourceAttributes("data.proxmox_acme_plugin.test", map[string]string{
 						"plugin": pluginName,

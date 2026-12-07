@@ -17,7 +17,8 @@ Retrieves the list of ACME plugins.
 data "proxmox_acme_plugins" "example" {}
 
 output "data_proxmox_acme_plugins" {
-  value = data.proxmox_acme_plugins.example.plugins
+  value     = data.proxmox_acme_plugins.example.plugins
+  sensitive = true
 }
 ```
 
@@ -34,7 +35,7 @@ output "data_proxmox_acme_plugins" {
 Read-Only:
 
 - `api` (String) API plugin name.
-- `data` (Map of String) DNS plugin data.
+- `data` (Map of String, Sensitive) DNS plugin data.
 - `digest` (String) Prevent changes if current configuration file has a different digest. This can be used to prevent concurrent modifications.
 - `plugin` (String) ACME Plugin ID name.
 - `type` (String) ACME challenge type (dns, standalone).

@@ -19,7 +19,8 @@ data "proxmox_acme_plugin" "example" {
 }
 
 output "data_proxmox_acme_plugin" {
-  value = data.proxmox_acme_plugin.example
+  value     = data.proxmox_acme_plugin.example
+  sensitive = true
 }
 ```
 
@@ -33,7 +34,7 @@ output "data_proxmox_acme_plugin" {
 ### Read-Only
 
 - `api` (String) API plugin name.
-- `data` (Map of String) DNS plugin data.
+- `data` (Map of String, Sensitive) DNS plugin data.
 - `digest` (String) Prevent changes if current configuration file has a different digest. This can be used to prevent concurrent modifications.
 - `type` (String) ACME challenge type (dns, standalone).
 - `validation_delay` (Number) Extra delay in seconds to wait before requesting validation. Allows to cope with a long TTL of DNS records (0 - 172800).
