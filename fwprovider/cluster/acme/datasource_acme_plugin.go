@@ -64,6 +64,7 @@ func (d *acmePluginDatasource) Schema(
 			"data": schema.MapAttribute{
 				Description: "DNS plugin data.",
 				Computed:    true,
+				Sensitive:   true,
 				ElementType: types.StringType,
 			},
 			"digest": schema.StringAttribute{
