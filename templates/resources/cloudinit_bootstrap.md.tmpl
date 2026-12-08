@@ -41,16 +41,16 @@ The resource never overwrites or deletes a file it didn't upload. If `file_name`
 
 RHEL, Rocky Linux and AlmaLinux images block the guest agent from reading `/run/cloud-init/result.json` twice, so the bootstrap waits for `timeout` and fails:
 
-- `/etc/sysconfig/qemu-ga` keeps `guest-file-open`, `guest-file-read` and `guest-file-close` from the agent: version 9 and later leave them out of the allow-list in `FILTER_RPC_ARGS`, version 8 lists them in `BLACKLIST_RPC`. The agent answers `Command guest-file-open has been disabled`.
+- `/etc/sysconfig/qemu-ga` keeps `guest-file-open`, `guest-file-read` and `guest-file-close` from the agent: current version 9 and later leave them out of the allow-list in `FILTER_RPC_ARGS`, early version 9 lists them in `BLOCK_RPCS`, version 8 in `BLACKLIST_RPC`. The agent answers `Command guest-file-open has been disabled`.
 - SELinux denies the agent the file: `failed to open file '/run/cloud-init/result.json' (mode: 'r'): Permission denied`.
 
-Adding this to `user_data` lifts both; each `sed` changes nothing on the other version. `runcmd` runs before cloud-init writes its result, and the changes persist across reboots:
+Adding this to `user_data` lifts both; each `sed` changes nothing where its variable isn't set. `runcmd` runs before cloud-init writes its result, and the changes persist across reboots:
 
 ```yaml
 #cloud-config
 runcmd:
   - sed -i -E '/^FILTER_RPC_ARGS=/ s/--allow-rpcs=/--allow-rpcs=guest-file-open,guest-file-read,guest-file-close,/' /etc/sysconfig/qemu-ga
-  - sed -i -E '/^BLACKLIST_RPC=/ s/guest-file-(open|read|close),//g' /etc/sysconfig/qemu-ga
+  - sed -i -E '/^(BLACKLIST_RPC|BLOCK_RPCS)=/ { s/guest-file-(open|read|close),?//g; s/,("?)$/\1/; }' /etc/sysconfig/qemu-ga
   - setsebool -P virt_qemu_ga_read_nonsecurity_files on
   - systemctl restart qemu-guest-agent
 ```

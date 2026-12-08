@@ -121,8 +121,8 @@ func agentFileHint(err error) string {
 	case strings.Contains(msg, "has been disabled"):
 		return ". The guest agent refuses the file commands this resource reads cloud-init's result with. Allow " +
 			"guest-file-open, guest-file-read and guest-file-close in the guest: RHEL-family images block them in " +
-			"/etc/sysconfig/qemu-ga (FILTER_RPC_ARGS, or BLACKLIST_RPC on version 8), other images may with block-rpcs " +
-			"in /etc/qemu/qemu-ga.conf. The resource documentation has a user_data example for RHEL-family images"
+			"/etc/sysconfig/qemu-ga (FILTER_RPC_ARGS, or BLOCK_RPCS or BLACKLIST_RPC on older versions), other images may " +
+			"with block-rpcs in /etc/qemu/qemu-ga.conf. The resource documentation has a user_data example for RHEL-family images"
 	case strings.Contains(msg, "Permission denied"):
 		return ". On SELinux guests (RHEL family), the guest agent may not read " + cloudInitResultPath + " until " +
 			"`setsebool -P virt_qemu_ga_read_nonsecurity_files on` is run in the guest. The resource documentation has " +
