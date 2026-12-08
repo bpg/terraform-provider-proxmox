@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.125.2](https://github.com/bpg/terraform-provider-proxmox/compare/v0.125.1...v0.125.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* **access:** allow destroy of a group removed outside terraform ([#3397](https://github.com/bpg/terraform-provider-proxmox/issues/3397)) ([111a5ad](https://github.com/bpg/terraform-provider-proxmox/commit/111a5ad4e101b14c1728375fad5181a828d7507e))
+* **acme:** mark acme_dns_plugin data as sensitive ([#3389](https://github.com/bpg/terraform-provider-proxmox/issues/3389)) ([e9b0a72](https://github.com/bpg/terraform-provider-proxmox/commit/e9b0a725d11b115a24e06a00d6630aded7b09b88))
+* **acme:** mark data as sensitive in the acme plugin data sources ([#3401](https://github.com/bpg/terraform-provider-proxmox/issues/3401)) ([0ba3451](https://github.com/bpg/terraform-provider-proxmox/commit/0ba3451f84056290bee2549cc4ac3e2dfe245165))
+* **file:** confirm file absence before removing state ([#3391](https://github.com/bpg/terraform-provider-proxmox/issues/3391)) ([dac9679](https://github.com/bpg/terraform-provider-proxmox/commit/dac9679818f8dc5381dc4f7a4cd739b1f5c1f22d))
+* **file:** keep download_file state when the datastore is unavailable ([#3346](https://github.com/bpg/terraform-provider-proxmox/issues/3346)) ([7cd7bd2](https://github.com/bpg/terraform-provider-proxmox/commit/7cd7bd2b74f5c2e6767097986bf13f6cb96a3816))
+* **network:** confirm bridge absence before removing state ([#3386](https://github.com/bpg/terraform-provider-proxmox/issues/3386)) ([f3a4b56](https://github.com/bpg/terraform-provider-proxmox/commit/f3a4b566fa852982e4101afcf9180d3aa2ed4756))
+* **vm:** explain blocked guest agent file reads on bootstrap timeout ([#3403](https://github.com/bpg/terraform-provider-proxmox/issues/3403)) ([922f332](https://github.com/bpg/terraform-provider-proxmox/commit/922f33200342e814c99dca4ab96d962eb21d2218))
+
+
+### Miscellaneous
+
+* **deps:** update module golang.org/x/crypto (v0.59.0 → v0.60.0) ([#3395](https://github.com/bpg/terraform-provider-proxmox/issues/3395)) ([3f75912](https://github.com/bpg/terraform-provider-proxmox/commit/3f75912b07725d13854621ec72a2744ec87a8565))
+
 ## [0.125.1](https://github.com/bpg/terraform-provider-proxmox/compare/v0.125.0...v0.125.1) (2026-12-03)
 
 
