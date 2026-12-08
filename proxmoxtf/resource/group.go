@@ -311,7 +311,7 @@ func groupDelete(ctx context.Context, d *schema.ResourceData, m any) diag.Diagno
 		}
 
 		err = client.Access().UpdateACL(ctx, aclBody)
-		if err != nil {
+		if err != nil && !errors.Is(err, api.ErrResourceDoesNotExist) {
 			return diag.FromErr(err)
 		}
 	}

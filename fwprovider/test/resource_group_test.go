@@ -12,10 +12,12 @@
 package test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 
 	"github.com/bpg/terraform-provider-proxmox/utils"
 )
@@ -123,6 +125,45 @@ func TestAccResourceGroupACLNotManagedHere(t *testing.T) {
 						plancheck.ExpectEmptyPlan(),
 					},
 				},
+			},
+		},
+	})
+}
+
+// TestAccResourceGroupDeletedOutsideWithACL checks that destroy succeeds for a group with inline acl blocks that was
+// removed outside Terraform. The post-test destroy runs without a refresh, so Delete sees the missing group.
+func TestAccResourceGroupDeletedOutsideWithACL(t *testing.T) {
+	if utils.GetAnyStringEnv("TF_ACC") == "" {
+		t.Skip("Acceptance tests are disabled")
+	}
+
+	te := InitEnvironment(t)
+	groupID := SafeResourceName("test-group-gone")
+
+	te.AddTemplateVars(map[string]interface{}{
+		"GroupID": groupID,
+	})
+
+	config := te.RenderConfig(`
+		resource "proxmox_virtual_environment_group" "gone" {
+			group_id = "{{.GroupID}}"
+
+			acl {
+				path    = "/"
+				role_id = "PVEAuditor"
+			}
+		}
+	`)
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				Check: func(*terraform.State) error {
+					return te.AccessClient().DeleteGroup(context.Background(), groupID)
+				},
+				ExpectNonEmptyPlan: true,
 			},
 		},
 	})
