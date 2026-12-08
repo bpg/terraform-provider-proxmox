@@ -102,7 +102,8 @@ func (r *bootstrapResource) Schema(
 					"`cloudinit-bootstrap-<vm_id>.iso`. It must end in `.iso` and use only letters, digits, `.`, `_` and `-` " +
 					"(Proxmox would rename other characters). Creation fails if a file with this name already exists on the " +
 					"datastore. A custom name must be unique on the datastore across all configurations that bootstrap VMs " +
-					"there.",
+					"there. The default is unique per VM ID only within one cluster: set a custom name when several clusters " +
+					"share the datastore.",
 				Optional:      true,
 				Computed:      true,
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
@@ -133,12 +134,14 @@ func (r *bootstrapResource) Schema(
 				"The `network-config` file contents (network config version 1 or 2).", false),
 			"vendor_data": contentString("The vendor-data file contents.", "The `vendor-data` file contents.", false),
 			"timeout": schema.Int64Attribute{
-				Description:         "How long to wait for cloud-init to finish, in seconds.",
-				MarkdownDescription: "How long to wait for cloud-init to finish, in seconds. Defaults to `1800`.",
-				Optional:            true,
-				Computed:            true,
-				Default:             int64default.StaticInt64(1800),
-				Validators:          []validator.Int64{int64validator.AtLeast(1)},
+				Description: "How long to wait for cloud-init to finish, in seconds.",
+				MarkdownDescription: "How long to wait for cloud-init to finish, in seconds. Defaults to `1800`. After a " +
+					"timeout the seed ISO stays attached; while it is on a local datastore, the VM can't be migrated. Replacing the " +
+					"VM removes it.",
+				Optional:   true,
+				Computed:   true,
+				Default:    int64default.StaticInt64(1800),
+				Validators: []validator.Int64{int64validator.AtLeast(1)},
 			},
 			"node_name": schema.StringAttribute{
 				Description: "The node the VM was last seen on.",

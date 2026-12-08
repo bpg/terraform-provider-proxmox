@@ -111,3 +111,24 @@ func TestIPv4ByInterface(t *testing.T) {
 	})
 	assert.False(t, complete)
 }
+
+func TestAgentFileHint(t *testing.T) {
+	t.Parallel()
+
+	wrap := func(msg string) error {
+		return fmt.Errorf("error reading /run/cloud-init/result.json from VM 100 via agent: %w", &api.HTTPError{Code: 500, Message: msg})
+	}
+
+	// RHEL's --allow-rpcs and older qemu-ga's block-rpcs word it differently; both need the file commands allowed.
+	for _, msg := range []string{
+		"Agent error: Command guest-file-open has been disabled: the command is not allowed",
+		"Agent error: Command guest-file-read has been disabled",
+	} {
+		assert.Contains(t, agentFileHint(wrap(msg)), "Allow guest-file-open, guest-file-read and guest-file-close", msg)
+	}
+
+	selinux := agentFileHint(wrap("Agent error: failed to open file '/run/cloud-init/result.json' (mode: 'r'): Permission denied"))
+	assert.Contains(t, selinux, "setsebool -P virt_qemu_ga_read_nonsecurity_files on")
+
+	assert.Empty(t, agentFileHint(wrap("No such file or directory")))
+}
