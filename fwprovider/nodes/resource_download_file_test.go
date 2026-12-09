@@ -19,6 +19,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -51,6 +52,7 @@ func TestAccResourceDownloadFile(t *testing.T) {
 
 	refreshStore := test.SafeResourceName("dl-refresh")
 	refreshFile := refreshStore + ".iso"
+	offlineStore := refreshStore + "-off"
 
 	te.AddTemplateVars(map[string]interface{}{
 		"FakeFileISO":   fakeFileISO,
@@ -75,6 +77,25 @@ func TestAccResourceDownloadFile(t *testing.T) {
 			url          = "{{.FakeFileISO}}"
 			file_name    = "{{.RefreshFile}}"
 		}`)
+
+	// contentListRequests lists the datastore's content and returns how many requests pveproxy logged for it
+	contentListRequests := func(store, wantErr string) int {
+		count := func() int {
+			out := te.ExecuteNodeCommands([]string{"grep -c '/storage/" + store + "/content' /var/log/pveproxy/access.log || true"})
+
+			n, err := strconv.Atoi(strings.TrimSpace(out))
+			require.NoError(t, err)
+
+			return n
+		}
+
+		before := count()
+
+		_, err := te.NodeClient().Storage(store).ListDatastoreFiles(t.Context(), nil)
+		require.ErrorContains(t, err, wantErr)
+
+		return count() - before
+	}
 
 	tests := []struct {
 		name  string
@@ -346,6 +367,7 @@ func TestAccResourceDownloadFile(t *testing.T) {
 					// best effort; after a successful destroy there is nothing left to remove
 					_, err := te.ExecuteNodeCommandsContext(context.Background(), []string{
 						"rm -f /var/lib/vz/template/iso/" + refreshFile,
+						"if grep -q '^nfs: " + offlineStore + "$' /etc/pve/storage.cfg; then pvesm remove " + offlineStore + "; fi",
 						"if grep -q '^dir: " + refreshStore + "$' /etc/pve/storage.cfg; then pvesm set " +
 							refreshStore + " --disable 0 && pvesm remove " + refreshStore + "; fi",
 					})
@@ -365,7 +387,19 @@ func TestAccResourceDownloadFile(t *testing.T) {
 				},
 			},
 		}, {
-			PreConfig:   func() { te.ExecuteNodeCommands([]string{"pvesm set " + refreshStore + " --disable 1"}) },
+			PreConfig: func() {
+				te.ExecuteNodeCommands([]string{
+					"pvesm set " + refreshStore + " --disable 1",
+					// nothing answers NFS on the node itself, so the connection probe fails at once
+					"pvesm add nfs " + offlineStore + " --server 127.0.0.1 --export /nonexistent --content iso --disable 1",
+					"pvesm set " + offlineStore + " --disable 0",
+				})
+
+				require.Equal(t, 1, contentListRequests(refreshStore, "is disabled"))
+				require.Equal(t, 3, contentListRequests(offlineStore, "is not online"))
+
+				te.ExecuteNodeCommands([]string{"pvesm remove " + offlineStore})
+			},
 			Config:      refreshConfig,
 			PlanOnly:    true,
 			ExpectError: regexp.MustCompile(`Unable to Read Download File`),
