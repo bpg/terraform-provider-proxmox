@@ -37,7 +37,7 @@ This guide documents breaking changes across provider versions and the recommend
 
 -> **Tip:** Upgrade one minor version at a time when crossing multiple breaking changes. This makes it easier to isolate issues.
 
-## v0.126.0
+## v0.125.2
 
 ### Refresh of a bridge missing from the interface list needs `Sys.Audit`
 
