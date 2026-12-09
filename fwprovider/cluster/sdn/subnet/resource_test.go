@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/test"
@@ -263,6 +264,11 @@ func TestAccResourceSDNSubnet(t *testing.T) {
 				}
 
 				resource "proxmox_sdn_applier" "finalizer" {}`),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("proxmox_sdn_subnet.update_subnet", plancheck.ResourceActionUpdate),
+					},
+				},
 				Check: resource.ComposeTestCheckFunc(
 					test.ResourceAttributes("proxmox_sdn_subnet.update_subnet", map[string]string{
 						"cidr":            "10.20.0.0/24",
@@ -270,6 +276,105 @@ func TestAccResourceSDNSubnet(t *testing.T) {
 						"gateway":         "10.20.0.1",
 						"snat":            "true",
 						"dhcp_dns_server": "10.20.0.53",
+					}),
+				),
+			},
+		}},
+		{"add dhcp settings in place", []resource.TestStep{
+			{
+				Config: te.RenderConfig(`
+				resource "proxmox_sdn_zone_simple" "add_dhcp_zone" {
+					id    = "adddhz"
+					nodes = ["{{.NodeName}}"]
+				}
+
+				resource "proxmox_sdn_vnet" "add_dhcp_vnet" {
+					id     = "adddhv"
+					zone   = proxmox_sdn_zone_simple.add_dhcp_zone.id
+					depends_on = [
+						proxmox_sdn_applier.finalizer
+					]
+				}
+
+				resource "proxmox_sdn_subnet" "add_dhcp_subnet" {
+					cidr    = "10.90.0.0/24"
+					vnet    = proxmox_sdn_vnet.add_dhcp_vnet.id
+					gateway = "10.90.0.1"
+					snat    = true
+					depends_on = [
+						proxmox_sdn_applier.finalizer
+					]
+				}
+
+				resource "proxmox_sdn_applier" "add_dhcp_applier" {
+					depends_on = [
+						proxmox_sdn_zone_simple.add_dhcp_zone,
+						proxmox_sdn_vnet.add_dhcp_vnet,
+						proxmox_sdn_subnet.add_dhcp_subnet
+					]
+				}
+
+				resource "proxmox_sdn_applier" "finalizer" {}`),
+				Check: resource.ComposeTestCheckFunc(
+					test.ResourceAttributes("proxmox_sdn_subnet.add_dhcp_subnet", map[string]string{
+						"id":      "adddhz-10.90.0.0-24",
+						"gateway": "10.90.0.1",
+						"snat":    "true",
+					}),
+				),
+			},
+			{
+				Config: te.RenderConfig(`
+				resource "proxmox_sdn_zone_simple" "add_dhcp_zone" {
+					id    = "adddhz"
+					nodes = ["{{.NodeName}}"]
+				}
+
+				resource "proxmox_sdn_vnet" "add_dhcp_vnet" {
+					id     = "adddhv"
+					zone   = proxmox_sdn_zone_simple.add_dhcp_zone.id
+					depends_on = [
+						proxmox_sdn_applier.finalizer
+					]
+				}
+
+				resource "proxmox_sdn_subnet" "add_dhcp_subnet" {
+					cidr    = "10.90.0.0/24"
+					vnet    = proxmox_sdn_vnet.add_dhcp_vnet.id
+					gateway = "10.90.0.1"
+					snat    = true
+					dhcp_dns_server = "10.90.0.1"
+					dhcp_range = {
+						start_address = "10.90.0.32"
+						end_address   = "10.90.0.39"
+					}
+					depends_on = [
+						proxmox_sdn_applier.finalizer
+					]
+				}
+
+				resource "proxmox_sdn_applier" "add_dhcp_applier" {
+					depends_on = [
+						proxmox_sdn_zone_simple.add_dhcp_zone,
+						proxmox_sdn_vnet.add_dhcp_vnet,
+						proxmox_sdn_subnet.add_dhcp_subnet
+					]
+				}
+
+				resource "proxmox_sdn_applier" "finalizer" {}`),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("proxmox_sdn_subnet.add_dhcp_subnet", plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: resource.ComposeTestCheckFunc(
+					test.ResourceAttributes("proxmox_sdn_subnet.add_dhcp_subnet", map[string]string{
+						"id":                       "adddhz-10.90.0.0-24",
+						"gateway":                  "10.90.0.1",
+						"snat":                     "true",
+						"dhcp_dns_server":          "10.90.0.1",
+						"dhcp_range.start_address": "10.90.0.32",
+						"dhcp_range.end_address":   "10.90.0.39",
 					}),
 				),
 			},
