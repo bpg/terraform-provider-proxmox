@@ -5,6 +5,8 @@ parent: Resources
 subcategory: Virtual Environment
 description: |-
   Manages an Open vSwitch (OVS) bond network interface in a Proxmox VE node.
+  ~> The openvswitch-switch package must be installed on the node.
+  -> Proxmox VE adds the bond to the ovs_ports of its ovs_bridge on create and removes it on delete. Do not list it in the ports of the proxmox_network_ovs_bridge resource: that attribute only holds the interfaces the bridge owns, and the provider keeps attached bonds when it writes it.
 ---
 
 # Resource: proxmox_network_ovs_bond
@@ -13,7 +15,7 @@ Manages an Open vSwitch (OVS) bond network interface in a Proxmox VE node.
 
 ~> The `openvswitch-switch` package must be installed on the node.
 
--> Proxmox VE adds the bond to the `ovs_ports` of its `ovs_bridge` on create and removes it on delete. Leave `ports` unset on the `proxmox_network_ovs_bridge` resource, or list the bond there as well.
+-> Proxmox VE adds the bond to the `ovs_ports` of its `ovs_bridge` on create and removes it on delete. Do not list it in the `ports` of the `proxmox_network_ovs_bridge` resource: that attribute only holds the interfaces the bridge owns, and the provider keeps attached bonds when it writes it.
 
 ## Example Usage
 

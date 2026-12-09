@@ -8,7 +8,6 @@ package network
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -28,7 +27,6 @@ import (
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/config"
 	customtypes "github.com/bpg/terraform-provider-proxmox/fwprovider/types"
 	"github.com/bpg/terraform-provider-proxmox/proxmox"
-	"github.com/bpg/terraform-provider-proxmox/proxmox/api"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/nodes"
 )
 
@@ -97,7 +95,8 @@ func (m *ovsIntPortResourceModel) importFromNetworkInterfaceList(iface *nodes.Ne
 	}
 
 	m.OVSBridge = optionalTrimmedString(iface.OVSBridge)
-	m.OVSTag, m.OVSOptions = ovsTagAndOptionsFromIface(iface, m.OVSOptions)
+	m.OVSTag = ovsTagFromIface(iface)
+	m.OVSOptions = ovsOptionsFromIface(iface, m.OVSOptions)
 
 	return nil
 }
@@ -132,7 +131,9 @@ func (r *ovsIntPortResource) Schema(
 			"VLAN, e.g. for management, storage or cluster traffic.\n\n" +
 			"~> The `openvswitch-switch` package must be installed on the node.\n\n" +
 			"-> Proxmox VE adds the internal port to the `ovs_ports` of its `ovs_bridge` on create and removes it " +
-			"on delete. Leave `ports` unset on the `proxmox_network_ovs_bridge` resource, or list the port there as well.",
+			"on delete. Do not list it in the `ports` of the `proxmox_network_ovs_bridge` resource: that attribute " +
+			"only holds the interfaces the bridge owns, and the provider keeps attached internal ports when it " +
+			"writes it.",
 		Attributes: map[string]schema.Attribute{
 			// Base attributes
 			"id": attribute.ResourceID("A unique identifier with format `<node name>:<iface>`"),
@@ -146,9 +147,14 @@ func (r *ovsIntPortResource) Schema(
 			"name": schema.StringAttribute{
 				Description: "The interface name.",
 				MarkdownDescription: "The interface name. Any string containing only letters, numbers, and " +
-					"underscores (_), starting with a letter and at most 10 characters long (e.g. `mgmt`, `vlan50`).",
-				Required:   true,
-				Validators: []validator.String{ovsIfaceNameValidator()},
+					"underscores (_), starting with a letter and at most 10 characters long (e.g. `mgmt`, `vlan50`). " +
+					"Names Proxmox VE assigns a type by name are rejected: `bond<N>`, `eth<N>`, `nic<N>`, `if<N>`, and " +
+					"names starting with `en` or `ib`.",
+				Required: true,
+				Validators: []validator.String{
+					ovsIfaceNameValidator(),
+					ovsIntPortNameValidator{},
+				},
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
@@ -251,7 +257,7 @@ func (r *ovsIntPortResource) Create(ctx context.Context, req resource.CreateRequ
 
 	err := r.client.Node(plan.NodeName.ValueString()).CreateNetworkInterface(ctx, body)
 	if err != nil {
-		resp.Diagnostics.AddError("Unable to Create OVS Internal Port", err.Error())
+		resp.Diagnostics.AddError(fmt.Sprintf("Unable to Create OVS Internal Port %q", plan.Name.ValueString()), err.Error())
 
 		return
 	}
@@ -262,7 +268,7 @@ func (r *ovsIntPortResource) Create(ctx context.Context, req resource.CreateRequ
 
 	if !found && !resp.Diagnostics.HasError() {
 		resp.Diagnostics.AddError(
-			"Unable to Read OVS Internal Port After Creation",
+			fmt.Sprintf("Unable to Read OVS Internal Port %q After Creation", plan.Name.ValueString()),
 			fmt.Sprintf("Interface %q on node %q could not be found", plan.Name.ValueString(), plan.NodeName.ValueString()),
 		)
 	}
@@ -280,29 +286,24 @@ func (r *ovsIntPortResource) Create(ctx context.Context, req resource.CreateRequ
 	}
 }
 
+// read reads the interface. A list miss is confirmed with the interface's own GET (ADR-005, "Confirming Resource
+// Absence"); false means the interface does not exist, a failed request is reported as a diagnostic.
 func (r *ovsIntPortResource) read(ctx context.Context, model *ovsIntPortResourceModel, diags *diag.Diagnostics) bool {
-	ifaces, err := r.client.Node(model.NodeName.ValueString()).ListNetworkInterfaces(ctx)
-	if err != nil {
-		diags.AddError("Unable to List Network Interfaces", err.Error())
+	name := model.Name.ValueString()
+	summary := fmt.Sprintf("Unable to Read OVS Internal Port %q", name)
+
+	iface := lookupNetworkInterface(ctx, r.client, model.NodeName.ValueString(), name, summary, diags)
+	if iface == nil {
+		return false
+	}
+
+	if err := model.importFromNetworkInterfaceList(iface); err != nil {
+		diags.AddError(summary, err.Error())
 
 		return false
 	}
 
-	for _, iface := range ifaces {
-		if iface.Iface != model.Name.ValueString() {
-			continue
-		}
-
-		if err = model.importFromNetworkInterfaceList(iface); err != nil {
-			diags.AddError("Unable to Read OVS Internal Port", err.Error())
-
-			return false
-		}
-
-		return true
-	}
-
-	return false
+	return true
 }
 
 // Read reads an OVS internal port interface.
@@ -363,7 +364,7 @@ func (r *ovsIntPortResource) Update(ctx context.Context, req resource.UpdateRequ
 
 	err := r.client.Node(plan.NodeName.ValueString()).UpdateNetworkInterface(ctx, plan.Name.ValueString(), body)
 	if err != nil {
-		resp.Diagnostics.AddError("Unable to Update OVS Internal Port", err.Error())
+		resp.Diagnostics.AddError(fmt.Sprintf("Unable to Update OVS Internal Port %q", plan.Name.ValueString()), err.Error())
 
 		return
 	}
@@ -376,7 +377,7 @@ func (r *ovsIntPortResource) Update(ctx context.Context, req resource.UpdateRequ
 
 	if !found {
 		resp.Diagnostics.AddError(
-			"Unable to Read OVS Internal Port After Update",
+			fmt.Sprintf("Unable to Read OVS Internal Port %q After Update", plan.Name.ValueString()),
 			fmt.Sprintf("Interface %q on node %q could not be found", plan.Name.ValueString(), plan.NodeName.ValueString()),
 		)
 
@@ -400,16 +401,7 @@ func (r *ovsIntPortResource) Delete(ctx context.Context, req resource.DeleteRequ
 		return
 	}
 
-	err := r.client.Node(state.NodeName.ValueString()).DeleteNetworkInterface(ctx, state.Name.ValueString())
-	if err != nil && !errors.Is(err, api.ErrResourceDoesNotExist) {
-		resp.Diagnostics.AddError("Unable to Delete OVS Internal Port", err.Error())
-
-		return
-	}
-
-	if state.Reload.IsNull() || state.Reload.ValueBool() {
-		reloadNodeNetwork(ctx, r.client, state.NodeName.ValueString(), state.Timeout.ValueInt64(), &resp.Diagnostics)
-	}
+	deleteOVSInterface(ctx, r.client, "OVS Internal Port", state.NodeName, state.Name, state.Reload, state.Timeout, &resp.Diagnostics)
 }
 
 func (r *ovsIntPortResource) ImportState(
@@ -417,35 +409,13 @@ func (r *ovsIntPortResource) ImportState(
 	req resource.ImportStateRequest,
 	resp *resource.ImportStateResponse,
 ) {
-	nodeName, iface, err := parseImportID(req.ID)
-	if err != nil {
-		resp.Diagnostics.AddError("Unable to Import OVS Internal Port", err.Error())
-
-		return
-	}
-
-	state := ovsIntPortResourceModel{
-		ID:       types.StringValue(req.ID),
-		NodeName: types.StringValue(nodeName),
-		Name:     types.StringValue(iface),
-		Timeout:  types.Int64Value(int64(nodes.NetworkReloadTimeout.Seconds())),
-		Reload:   types.BoolValue(true),
-	}
-
-	found := r.read(ctx, &state, &resp.Diagnostics)
-
-	if resp.Diagnostics.HasError() {
-		return
-	}
-
-	if !found {
-		resp.Diagnostics.AddError(
-			"OVS Internal Port Not Found",
-			fmt.Sprintf("Interface %q on node %q was not found", iface, nodeName),
-		)
-
-		return
-	}
-
-	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+	importOVSInterface(ctx, req, resp, "OVS Internal Port", func(nodeName, iface string) *ovsIntPortResourceModel {
+		return &ovsIntPortResourceModel{
+			ID:       types.StringValue(req.ID),
+			NodeName: types.StringValue(nodeName),
+			Name:     types.StringValue(iface),
+			Timeout:  types.Int64Value(int64(nodes.NetworkReloadTimeout.Seconds())),
+			Reload:   types.BoolValue(true),
+		}
+	}, r.read)
 }

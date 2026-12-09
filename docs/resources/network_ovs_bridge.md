@@ -5,6 +5,9 @@ parent: Resources
 subcategory: Virtual Environment
 description: |-
   Manages an Open vSwitch (OVS) bridge network interface in a Proxmox VE node.
+  ~> The openvswitch-switch package must be installed on the node.
+  -> ports holds the interfaces the bridge owns, such as physical NICs. OVS bonds and internal ports attach themselves to the bridge through their ovs_bridge attribute: they are not listed in ports, and the provider keeps them attached when it updates the bridge's ports.
+  ~> Proxmox VE hides bridges from the interface list (GET /nodes/{node}/network) when the API user lacks SDN.Audit or SDN.Use on /sdn/zones/localnetwork/<iface> (a grant on / propagates). When a refresh or the read after an update does not find the bridge in the interface list, the provider looks it up with GET /nodes/{node}/network/{iface}, which needs Sys.Audit on /nodes/{node}.
 ---
 
 # Resource: proxmox_network_ovs_bridge
@@ -13,7 +16,7 @@ Manages an Open vSwitch (OVS) bridge network interface in a Proxmox VE node.
 
 ~> The `openvswitch-switch` package must be installed on the node.
 
-~> Proxmox VE adds OVS ports, bonds and internal ports to the bridge's `ovs_ports` when they are created with `ovs_bridge` pointing at this bridge. If such interfaces are managed outside this resource, either list them in `ports` as well, or leave `ports` unset so the provider only reports the current members without managing them.
+-> `ports` holds the interfaces the bridge owns, such as physical NICs. OVS bonds and internal ports attach themselves to the bridge through their `ovs_bridge` attribute: they are not listed in `ports`, and the provider keeps them attached when it updates the bridge's ports.
 
 ~> Proxmox VE hides bridges from the interface list (`GET /nodes/{node}/network`) when the API user lacks `SDN.Audit` or `SDN.Use` on `/sdn/zones/localnetwork/<iface>` (a grant on `/` propagates). When a refresh or the read after an update does not find the bridge in the interface list, the provider looks it up with `GET /nodes/{node}/network/{iface}`, which needs `Sys.Audit` on `/nodes/{node}`.
 
@@ -24,9 +27,10 @@ resource "proxmox_network_ovs_bridge" "vmbr20" {
   node_name = "pve"
   name      = "vmbr20"
 
-  # Leave `ports` unset when OVS bonds or internal ports attach themselves to this bridge
-  # (see proxmox_network_ovs_bond and proxmox_network_ovs_intport). To attach a physical
-  # interface directly, list it here instead, e.g. ports = ["ens20"].
+  # Interfaces the bridge owns, e.g. a physical NIC. OVS bonds and internal ports attach
+  # themselves through their `ovs_bridge` (see proxmox_network_ovs_bond and
+  # proxmox_network_ovs_intport) and are not listed here.
+  ports = ["ens20"]
 
   ovs_options = "rstp_enable=true"
 
@@ -44,15 +48,15 @@ resource "proxmox_network_ovs_bridge" "vmbr20" {
 
 ### Optional
 
-- `address6` (String) The interface IPv6/CIDR address.
 - `address` (String) The interface IPv4/CIDR address.
+- `address6` (String) The interface IPv6/CIDR address.
 - `autostart` (Boolean) Automatically start interface on boot (defaults to `true`).
 - `comment` (String) Comment for the interface.
-- `gateway6` (String) Default IPv6 gateway address.
 - `gateway` (String) Default gateway address.
+- `gateway6` (String) Default IPv6 gateway address.
 - `mtu` (Number) The interface MTU.
 - `ovs_options` (String) Additional OVS options for the bridge (`ovs_options`), e.g. `rstp_enable=true`.
-- `ports` (Set of String) The OVS bridge ports (`ovs_ports`): physical interfaces, OVS bonds or OVS internal ports attached to the bridge. When unset, the provider reports the current ports without managing them.
+- `ports` (Set of String) The interfaces the OVS bridge owns (part of `ovs_ports`), e.g. physical NICs. OVS bonds and internal ports attached through their `ovs_bridge` are not listed here: Proxmox VE adds them to `ovs_ports` itself, and the provider keeps them when it writes this attribute. When unset, the provider reports the current ports without managing them.
 - `reload` (Boolean) Whether to reload the node network configuration after this interface is created, updated or deleted (defaults to `true`). When `false`, the change is only staged on the node and takes effect on the next reload. Any reload on the node, including one triggered by another resource, applies all staged changes.
 - `timeout_reload` (Number) Timeout for network reload operations in seconds (defaults to `100`).
 

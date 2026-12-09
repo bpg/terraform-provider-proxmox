@@ -4,7 +4,9 @@ title: proxmox_network_ovs_intport
 parent: Resources
 subcategory: Virtual Environment
 description: |-
-  Manages an Open vSwitch (OVS) internal port network interface in a Proxmox VE node.
+  Manages an Open vSwitch (OVS) internal port (OVSIntPort) network interface in a Proxmox VE node. Internal ports give the host itself an interface on an OVS bridge, optionally on a VLAN, e.g. for management, storage or cluster traffic.
+  ~> The openvswitch-switch package must be installed on the node.
+  -> Proxmox VE adds the internal port to the ovs_ports of its ovs_bridge on create and removes it on delete. Do not list it in the ports of the proxmox_network_ovs_bridge resource: that attribute only holds the interfaces the bridge owns, and the provider keeps attached internal ports when it writes it.
 ---
 
 # Resource: proxmox_network_ovs_intport
@@ -13,7 +15,7 @@ Manages an Open vSwitch (OVS) internal port (`OVSIntPort`) network interface in 
 
 ~> The `openvswitch-switch` package must be installed on the node.
 
--> Proxmox VE adds the internal port to the `ovs_ports` of its `ovs_bridge` on create and removes it on delete. Leave `ports` unset on the `proxmox_network_ovs_bridge` resource, or list the port there as well.
+-> Proxmox VE adds the internal port to the `ovs_ports` of its `ovs_bridge` on create and removes it on delete. Do not list it in the `ports` of the `proxmox_network_ovs_bridge` resource: that attribute only holds the interfaces the bridge owns, and the provider keeps attached internal ports when it writes it.
 
 ## Example Usage
 
@@ -43,17 +45,17 @@ resource "proxmox_network_ovs_intport" "mgmt" {
 
 ### Required
 
-- `name` (String) The interface name. Any string containing only letters, numbers, and underscores (_), starting with a letter and at most 10 characters long (e.g. `mgmt`, `vlan50`).
+- `name` (String) The interface name. Any string containing only letters, numbers, and underscores (_), starting with a letter and at most 10 characters long (e.g. `mgmt`, `vlan50`). Names Proxmox VE assigns a type by name are rejected: `bond<N>`, `eth<N>`, `nic<N>`, `if<N>`, and names starting with `en` or `ib`.
 - `node_name` (String) The name of the node.
 - `ovs_bridge` (String) The OVS bridge the internal port is attached to (`ovs_bridge`). The bridge must exist before this interface is created. Changing it forces a new resource.
 
 ### Optional
 
-- `address6` (String) The interface IPv6/CIDR address.
 - `address` (String) The interface IPv4/CIDR address.
+- `address6` (String) The interface IPv6/CIDR address.
 - `comment` (String) Comment for the interface.
-- `gateway6` (String) Default IPv6 gateway address.
 - `gateway` (String) Default gateway address.
+- `gateway6` (String) Default IPv6 gateway address.
 - `mtu` (Number) The interface MTU.
 - `ovs_options` (String) Additional OVS options for the internal port (`ovs_options`). Use `ovs_tag` instead of the `tag` option: Proxmox VE manages it itself.
 - `ovs_tag` (Number) The VLAN tag of the internal port (`ovs_tag`), 1 - 4094.

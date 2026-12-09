@@ -25,7 +25,7 @@ func TestOVSBridgeModelExport(t *testing.T) {
 
 	ctx := context.Background()
 
-	ports, d := types.SetValueFrom(ctx, types.StringType, []string{"eth2", " bond1 "})
+	ports, d := types.SetValueFrom(ctx, types.StringType, []string{"eth2", " eth3 ", ""})
 	require.False(t, d.HasError())
 
 	m := ovsBridgeResourceModel{
@@ -36,35 +36,63 @@ func TestOVSBridgeModelExport(t *testing.T) {
 		Comment:    types.StringNull(),
 	}
 
-	var diags diag.Diagnostics
-
-	body := m.exportToNetworkInterfaceCreateUpdateBody(ctx, &diags)
-	require.False(t, diags.HasError())
+	body := m.exportToNetworkInterfaceCreateUpdateBody()
 
 	require.Equal(t, "vmbr20", body.Iface)
 	require.Equal(t, "OVSBridge", body.Type)
-	require.NotNil(t, body.OVSPorts)
-	require.Equal(t, "bond1 eth2", *body.OVSPorts)
+	// ovs_ports is set by Create and Update, from the configuration and the attached interfaces.
+	require.Nil(t, body.OVSPorts)
 	require.NotNil(t, body.OVSOptions)
 	require.Equal(t, "rstp_enable=true", *body.OVSOptions)
 	require.Nil(t, body.Comments)
 	require.Nil(t, body.BridgePorts)
-}
-
-func TestOVSBridgeModelExportUnmanagedPorts(t *testing.T) {
-	t.Parallel()
-
-	m := ovsBridgeResourceModel{
-		Name:      types.StringValue("vmbr20"),
-		Autostart: types.BoolValue(true),
-		Ports:     types.SetUnknown(types.StringType),
-	}
 
 	var diags diag.Diagnostics
 
-	body := m.exportToNetworkInterfaceCreateUpdateBody(context.Background(), &diags)
+	require.ElementsMatch(t, []string{"eth2", "eth3"}, m.ownedPorts(ctx, &diags))
 	require.False(t, diags.HasError())
-	require.Nil(t, body.OVSPorts)
+
+	m.Ports = types.SetUnknown(types.StringType)
+	require.Empty(t, m.ownedPorts(ctx, &diags))
+}
+
+func TestOVSPortsForWrite(t *testing.T) {
+	t.Parallel()
+
+	attached := map[string]struct{}{"bond1": {}, "mgmt": {}}
+
+	// Owned ports and attached interfaces are sent together, sorted and without duplicates.
+	require.Equal(t, "bond1 eth2 eth3 mgmt", ovsPortsForWrite([]string{"eth3", " eth2 ", "eth3", ""}, attached))
+
+	// No owned ports: the attached interfaces stay on the bridge.
+	require.Equal(t, "bond1 mgmt", ovsPortsForWrite(nil, attached))
+
+	// Nothing at all.
+	require.Empty(t, ovsPortsForWrite(nil, nil))
+}
+
+func TestOVSAttachedAndOwnedPorts(t *testing.T) {
+	t.Parallel()
+
+	vmbr20 := "vmbr20"
+	vmbr30 := "vmbr30"
+
+	ifaces := []*nodes.NetworkInterfaceListResponseData{
+		{Iface: "vmbr20", Type: "OVSBridge"},
+		{Iface: "eth2", Type: "OVSPort", OVSBridge: &vmbr20},
+		{Iface: "bond1", Type: "OVSBond", OVSBridge: &vmbr20},
+		{Iface: "mgmt", Type: "OVSIntPort", OVSBridge: &vmbr20},
+		{Iface: "stor", Type: "OVSIntPort", OVSBridge: &vmbr30},
+		{Iface: "eth3", Type: "eth"},
+		nil,
+	}
+
+	attached := ovsAttachedPorts(ifaces, "vmbr20")
+	require.Equal(t, map[string]struct{}{"bond1": {}, "mgmt": {}}, attached)
+
+	ovsPorts := "mgmt eth2 bond1 eth4"
+	require.Equal(t, []string{"eth2", "eth4"}, ovsOwnedPorts(&ovsPorts, attached))
+	require.Nil(t, ovsOwnedPorts(nil, attached))
 }
 
 func TestOVSBridgeModelImport(t *testing.T) {
@@ -72,7 +100,7 @@ func TestOVSBridgeModelImport(t *testing.T) {
 
 	ctx := context.Background()
 
-	ovsPorts := "eth2 bond1 int1"
+	ovsPorts := "eth2 bond1 int1 eth3"
 	ovsOptions := " rstp_enable=true "
 	mtu := "9000"
 
@@ -84,16 +112,27 @@ func TestOVSBridgeModelImport(t *testing.T) {
 		OVSPorts:   &ovsPorts,
 		OVSOptions: &ovsOptions,
 		MTU:        &mtu,
-	})
+	}, map[string]struct{}{"bond1": {}, "int1": {}})
 	require.NoError(t, err)
 
 	var got []string
 
+	// Attached bonds and internal ports are not part of `ports`.
 	require.False(t, m.Ports.ElementsAs(ctx, &got, false).HasError())
-	require.ElementsMatch(t, []string{"bond1", "eth2", "int1"}, got)
+	require.ElementsMatch(t, []string{"eth2", "eth3"}, got)
 	require.Equal(t, "rstp_enable=true", m.OVSOptions.ValueString())
 	require.Equal(t, int64(9000), m.MTU.ValueInt64())
 	require.False(t, m.Autostart.ValueBool())
+
+	// Only attached interfaces: no owned ports.
+	ovsPorts = "bond1 int1"
+	m = ovsBridgeResourceModel{Ports: types.SetUnknown(types.StringType)}
+	require.NoError(t, m.importFromNetworkInterfaceList(ctx, &nodes.NetworkInterfaceListResponseData{
+		Iface:    "vmbr20",
+		Type:     "OVSBridge",
+		OVSPorts: &ovsPorts,
+	}, map[string]struct{}{"bond1": {}, "int1": {}}))
+	require.True(t, m.Ports.IsNull())
 }
 
 func TestOVSBridgeModelImportNoPorts(t *testing.T) {
@@ -106,7 +145,7 @@ func TestOVSBridgeModelImportNoPorts(t *testing.T) {
 	require.NoError(t, m.importFromNetworkInterfaceList(ctx, &nodes.NetworkInterfaceListResponseData{
 		Iface: "vmbr20",
 		Type:  "OVSBridge",
-	}))
+	}, nil))
 	require.True(t, m.Ports.IsNull())
 
 	// An explicitly configured empty set is kept, so the result matches the plan.
@@ -117,7 +156,7 @@ func TestOVSBridgeModelImportNoPorts(t *testing.T) {
 	require.NoError(t, m.importFromNetworkInterfaceList(ctx, &nodes.NetworkInterfaceListResponseData{
 		Iface: "vmbr20",
 		Type:  "OVSBridge",
-	}))
+	}, nil))
 	require.False(t, m.Ports.IsNull())
 	require.Empty(t, m.Ports.Elements())
 }
@@ -130,7 +169,7 @@ func TestOVSBridgeModelImportWrongType(t *testing.T) {
 	err := m.importFromNetworkInterfaceList(context.Background(), &nodes.NetworkInterfaceListResponseData{
 		Iface: "vmbr0",
 		Type:  "bridge",
-	})
+	}, nil)
 	require.Error(t, err)
 }
 
@@ -226,30 +265,50 @@ func TestOVSIntPortModelRoundTrip(t *testing.T) {
 func TestOVSTagAndOptionsFromIface(t *testing.T) {
 	t.Parallel()
 
-	// PVE leaves an OVS bond's tag in ovs_options; it is read back as the tag.
-	opts := "other_config:lacp-time=fast tag=100"
-	tag, rest := ovsTagAndOptionsFromIface(&nodes.NetworkInterfaceListResponseData{OVSOptions: &opts}, types.StringNull())
-	require.Equal(t, int64(100), tag.ValueInt64())
-	require.Equal(t, "other_config:lacp-time=fast", rest.ValueString())
-
-	// An explicit ovs_tag wins, and no options left means null.
+	// PVE returns the tag of bonds, ports and internal ports in ovs_tag.
 	ovsTag := proxmoxtypes.CustomInt64(50)
-	opts = "tag=50"
-	tag, rest = ovsTagAndOptionsFromIface(
-		&nodes.NetworkInterfaceListResponseData{OVSOptions: &opts, OVSTag: &ovsTag},
-		types.StringNull(),
-	)
-	require.Equal(t, int64(50), tag.ValueInt64())
-	require.True(t, rest.IsNull())
+	require.Equal(t, int64(50), ovsTagFromIface(&nodes.NetworkInterfaceListResponseData{OVSTag: &ovsTag}).ValueInt64())
+	require.True(t, ovsTagFromIface(&nodes.NetworkInterfaceListResponseData{}).IsNull())
+
+	// No options means null.
+	require.True(t, ovsOptionsFromIface(&nodes.NetworkInterfaceListResponseData{}, types.StringNull()).IsNull())
 
 	// Reordered options keep the configured value.
-	opts = "b=2 a=1"
-	_, rest = ovsTagAndOptionsFromIface(&nodes.NetworkInterfaceListResponseData{OVSOptions: &opts}, types.StringValue("a=1 b=2"))
+	opts := "b=2 a=1"
+	rest := ovsOptionsFromIface(&nodes.NetworkInterfaceListResponseData{OVSOptions: &opts}, types.StringValue("a=1 b=2"))
 	require.Equal(t, "a=1 b=2", rest.ValueString())
 
 	// Changed options are reported as PVE returns them.
-	_, rest = ovsTagAndOptionsFromIface(&nodes.NetworkInterfaceListResponseData{OVSOptions: &opts}, types.StringValue("a=1 c=3"))
+	rest = ovsOptionsFromIface(&nodes.NetworkInterfaceListResponseData{OVSOptions: &opts}, types.StringValue("a=1 c=3"))
 	require.Equal(t, "b=2 a=1", rest.ValueString())
+}
+
+func TestOVSIntPortNameValidator(t *testing.T) {
+	t.Parallel()
+
+	for name, wantErr := range map[string]bool{
+		"mgmt":    false,
+		"vlan50":  false,
+		"storage": false,
+		"bond0":   true,
+		"bond12":  true,
+		"eth1":    true,
+		"nic0":    true,
+		"if3":     true,
+		"enp1s0":  true,
+		"ens18":   true,
+		"ib0":     true,
+		"ibx":     true,
+		"bondx":   false,
+		"ethx":    false,
+	} {
+		resp := &validator.StringResponse{}
+		ovsIntPortNameValidator{}.ValidateString(context.Background(), validator.StringRequest{
+			Path:        path.Root("name"),
+			ConfigValue: types.StringValue(name),
+		}, resp)
+		require.Equal(t, wantErr, resp.Diagnostics.HasError(), name)
+	}
 }
 
 func TestOVSReservedOptionsValidator(t *testing.T) {

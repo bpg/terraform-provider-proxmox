@@ -8,7 +8,6 @@ package network
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -30,7 +29,6 @@ import (
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/attribute"
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/config"
 	"github.com/bpg/terraform-provider-proxmox/proxmox"
-	"github.com/bpg/terraform-provider-proxmox/proxmox/api"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/nodes"
 )
 
@@ -122,7 +120,8 @@ func (m *ovsBondResourceModel) importFromNetworkInterfaceList(
 
 	m.OVSBridge = optionalTrimmedString(iface.OVSBridge)
 	m.BondMode = optionalTrimmedString(iface.BondMode)
-	m.OVSTag, m.OVSOptions = ovsTagAndOptionsFromIface(iface, m.OVSOptions)
+	m.OVSTag = ovsTagFromIface(iface)
+	m.OVSOptions = ovsOptionsFromIface(iface, m.OVSOptions)
 
 	var slaves []string
 
@@ -170,7 +169,8 @@ func (r *ovsBondResource) Schema(
 		MarkdownDescription: "Manages an Open vSwitch (OVS) bond network interface in a Proxmox VE node.\n\n" +
 			"~> The `openvswitch-switch` package must be installed on the node.\n\n" +
 			"-> Proxmox VE adds the bond to the `ovs_ports` of its `ovs_bridge` on create and removes it on delete. " +
-			"Leave `ports` unset on the `proxmox_network_ovs_bridge` resource, or list the bond there as well.",
+			"Do not list it in the `ports` of the `proxmox_network_ovs_bridge` resource: that attribute only holds " +
+			"the interfaces the bridge owns, and the provider keeps attached bonds when it writes it.",
 		Attributes: map[string]schema.Attribute{
 			// Base attributes
 			"id": attribute.ResourceID("A unique identifier with format `<node name>:<iface>`"),
@@ -302,7 +302,7 @@ func (r *ovsBondResource) Create(ctx context.Context, req resource.CreateRequest
 
 	err := r.client.Node(plan.NodeName.ValueString()).CreateNetworkInterface(ctx, body)
 	if err != nil {
-		resp.Diagnostics.AddError("Unable to Create OVS Bond", err.Error())
+		resp.Diagnostics.AddError(fmt.Sprintf("Unable to Create OVS Bond %q", plan.Name.ValueString()), err.Error())
 
 		return
 	}
@@ -313,7 +313,7 @@ func (r *ovsBondResource) Create(ctx context.Context, req resource.CreateRequest
 
 	if !found && !resp.Diagnostics.HasError() {
 		resp.Diagnostics.AddError(
-			"Unable to Read OVS Bond After Creation",
+			fmt.Sprintf("Unable to Read OVS Bond %q After Creation", plan.Name.ValueString()),
 			fmt.Sprintf("Interface %q on node %q could not be found", plan.Name.ValueString(), plan.NodeName.ValueString()),
 		)
 	}
@@ -331,29 +331,24 @@ func (r *ovsBondResource) Create(ctx context.Context, req resource.CreateRequest
 	}
 }
 
+// read reads the interface. A list miss is confirmed with the interface's own GET (ADR-005, "Confirming Resource
+// Absence"); false means the interface does not exist, a failed request is reported as a diagnostic.
 func (r *ovsBondResource) read(ctx context.Context, model *ovsBondResourceModel, diags *diag.Diagnostics) bool {
-	ifaces, err := r.client.Node(model.NodeName.ValueString()).ListNetworkInterfaces(ctx)
-	if err != nil {
-		diags.AddError("Unable to List Network Interfaces", err.Error())
+	name := model.Name.ValueString()
+	summary := fmt.Sprintf("Unable to Read OVS Bond %q", name)
+
+	iface := lookupNetworkInterface(ctx, r.client, model.NodeName.ValueString(), name, summary, diags)
+	if iface == nil {
+		return false
+	}
+
+	if err := model.importFromNetworkInterfaceList(ctx, iface); err != nil {
+		diags.AddError(summary, err.Error())
 
 		return false
 	}
 
-	for _, iface := range ifaces {
-		if iface.Iface != model.Name.ValueString() {
-			continue
-		}
-
-		if err = model.importFromNetworkInterfaceList(ctx, iface); err != nil {
-			diags.AddError("Unable to Read OVS Bond", err.Error())
-
-			return false
-		}
-
-		return true
-	}
-
-	return false
+	return true
 }
 
 // Read reads an OVS Bond interface.
@@ -413,7 +408,7 @@ func (r *ovsBondResource) Update(ctx context.Context, req resource.UpdateRequest
 
 	err := r.client.Node(plan.NodeName.ValueString()).UpdateNetworkInterface(ctx, plan.Name.ValueString(), body)
 	if err != nil {
-		resp.Diagnostics.AddError("Unable to Update OVS Bond", err.Error())
+		resp.Diagnostics.AddError(fmt.Sprintf("Unable to Update OVS Bond %q", plan.Name.ValueString()), err.Error())
 
 		return
 	}
@@ -426,7 +421,7 @@ func (r *ovsBondResource) Update(ctx context.Context, req resource.UpdateRequest
 
 	if !found {
 		resp.Diagnostics.AddError(
-			"Unable to Read OVS Bond After Update",
+			fmt.Sprintf("Unable to Read OVS Bond %q After Update", plan.Name.ValueString()),
 			fmt.Sprintf("Interface %q on node %q could not be found", plan.Name.ValueString(), plan.NodeName.ValueString()),
 		)
 
@@ -450,16 +445,7 @@ func (r *ovsBondResource) Delete(ctx context.Context, req resource.DeleteRequest
 		return
 	}
 
-	err := r.client.Node(state.NodeName.ValueString()).DeleteNetworkInterface(ctx, state.Name.ValueString())
-	if err != nil && !errors.Is(err, api.ErrResourceDoesNotExist) {
-		resp.Diagnostics.AddError("Unable to Delete OVS Bond", err.Error())
-
-		return
-	}
-
-	if state.Reload.IsNull() || state.Reload.ValueBool() {
-		reloadNodeNetwork(ctx, r.client, state.NodeName.ValueString(), state.Timeout.ValueInt64(), &resp.Diagnostics)
-	}
+	deleteOVSInterface(ctx, r.client, "OVS Bond", state.NodeName, state.Name, state.Reload, state.Timeout, &resp.Diagnostics)
 }
 
 func (r *ovsBondResource) ImportState(
@@ -467,35 +453,13 @@ func (r *ovsBondResource) ImportState(
 	req resource.ImportStateRequest,
 	resp *resource.ImportStateResponse,
 ) {
-	nodeName, iface, err := parseImportID(req.ID)
-	if err != nil {
-		resp.Diagnostics.AddError("Unable to Import OVS Bond", err.Error())
-
-		return
-	}
-
-	state := ovsBondResourceModel{
-		ID:       types.StringValue(req.ID),
-		NodeName: types.StringValue(nodeName),
-		Name:     types.StringValue(iface),
-		Timeout:  types.Int64Value(int64(nodes.NetworkReloadTimeout.Seconds())),
-		Reload:   types.BoolValue(true),
-	}
-
-	found := r.read(ctx, &state, &resp.Diagnostics)
-
-	if resp.Diagnostics.HasError() {
-		return
-	}
-
-	if !found {
-		resp.Diagnostics.AddError(
-			"OVS Bond Not Found",
-			fmt.Sprintf("Interface %q on node %q was not found", iface, nodeName),
-		)
-
-		return
-	}
-
-	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+	importOVSInterface(ctx, req, resp, "OVS Bond", func(nodeName, iface string) *ovsBondResourceModel {
+		return &ovsBondResourceModel{
+			ID:       types.StringValue(req.ID),
+			NodeName: types.StringValue(nodeName),
+			Name:     types.StringValue(iface),
+			Timeout:  types.Int64Value(int64(nodes.NetworkReloadTimeout.Seconds())),
+			Reload:   types.BoolValue(true),
+		}
+	}, r.read)
 }

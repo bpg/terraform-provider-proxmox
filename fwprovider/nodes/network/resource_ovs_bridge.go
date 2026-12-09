@@ -10,12 +10,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
@@ -62,10 +62,9 @@ type ovsBridgeResourceModel struct {
 	OVSOptions types.String `tfsdk:"ovs_options"`
 }
 
-func (m *ovsBridgeResourceModel) exportToNetworkInterfaceCreateUpdateBody(
-	ctx context.Context,
-	diags *diag.Diagnostics,
-) *nodes.NetworkInterfaceCreateUpdateRequestBody {
+// exportToNetworkInterfaceCreateUpdateBody builds the request body without `ovs_ports`, which depends on the
+// configuration and on the attached interfaces, so Create and Update set it.
+func (m *ovsBridgeResourceModel) exportToNetworkInterfaceCreateUpdateBody() *nodes.NetworkInterfaceCreateUpdateRequestBody {
 	body := &nodes.NetworkInterfaceCreateUpdateRequestBody{
 		Iface:     m.Name.ValueString(),
 		Type:      ovsBridgeType,
@@ -82,39 +81,36 @@ func (m *ovsBridgeResourceModel) exportToNetworkInterfaceCreateUpdateBody(
 	body.Comments = attribute.StringPtrFromValue(m.Comment)
 	body.OVSOptions = attribute.StringPtrFromValue(m.OVSOptions)
 
-	if attribute.IsDefined(m.Ports) {
-		var portsList []string
-
-		d := m.Ports.ElementsAs(ctx, &portsList, false)
-		diags.Append(d...)
-
-		if d.HasError() {
-			return body
-		}
-
-		var sanitizedPorts []string
-
-		for _, port := range portsList {
-			port = strings.TrimSpace(port)
-			if len(port) > 0 {
-				sanitizedPorts = append(sanitizedPorts, port)
-			}
-		}
-
-		sort.Strings(sanitizedPorts)
-		ovsPorts := strings.Join(sanitizedPorts, " ")
-
-		if len(ovsPorts) > 0 {
-			body.OVSPorts = &ovsPorts
-		}
-	}
-
 	return body
 }
 
+// ownedPorts returns the configured `ports`, trimmed, without empty entries.
+func (m *ovsBridgeResourceModel) ownedPorts(ctx context.Context, diags *diag.Diagnostics) []string {
+	var ports []string
+
+	if !attribute.IsDefined(m.Ports) {
+		return ports
+	}
+
+	diags.Append(m.Ports.ElementsAs(ctx, &ports, false)...)
+
+	owned := make([]string, 0, len(ports))
+
+	for _, port := range ports {
+		if port = strings.TrimSpace(port); port != "" {
+			owned = append(owned, port)
+		}
+	}
+
+	return owned
+}
+
+// importFromNetworkInterfaceList reads the bridge. `attached` holds the OVS bonds and internal ports attached to the
+// bridge (see ovsAttachedPorts): they are left out of `ports`.
 func (m *ovsBridgeResourceModel) importFromNetworkInterfaceList(
 	ctx context.Context,
 	iface *nodes.NetworkInterfaceListResponseData,
+	attached map[string]struct{},
 ) error {
 	if err := checkIfaceType(iface, ovsBridgeType); err != nil {
 		return err
@@ -141,15 +137,9 @@ func (m *ovsBridgeResourceModel) importFromNetworkInterfaceList(
 
 	m.OVSOptions = ovsOptionsFromIface(iface, m.OVSOptions)
 
-	var ports []string
-
-	if iface.OVSPorts != nil {
-		ports = strings.Fields(*iface.OVSPorts)
-	}
+	ports := ovsOwnedPorts(iface.OVSPorts, attached)
 
 	if len(ports) > 0 {
-		sort.Strings(ports)
-
 		portsSet, d := types.SetValueFrom(ctx, types.StringType, ports)
 		if d.HasError() {
 			return fmt.Errorf("failed to parse OVS bridge ports: %s", *iface.OVSPorts)
@@ -192,10 +182,9 @@ func (r *ovsBridgeResource) Schema(
 		Description: "Manages an Open vSwitch (OVS) bridge network interface in a Proxmox VE node.",
 		MarkdownDescription: "Manages an Open vSwitch (OVS) bridge network interface in a Proxmox VE node.\n\n" +
 			"~> The `openvswitch-switch` package must be installed on the node.\n\n" +
-			"~> Proxmox VE adds OVS ports, bonds and internal ports to the bridge's `ovs_ports` when they are " +
-			"created with `ovs_bridge` pointing at this bridge. If such interfaces are managed outside this " +
-			"resource, either list them in `ports` as well, or leave `ports` unset so the provider only " +
-			"reports the current members without managing them.\n\n" +
+			"-> `ports` holds the interfaces the bridge owns, such as physical NICs. OVS bonds and internal ports " +
+			"attach themselves to the bridge through their `ovs_bridge` attribute: they are not listed in `ports`, " +
+			"and the provider keeps them attached when it updates the bridge's ports.\n\n" +
 			"~> Proxmox VE hides bridges from the interface list (`GET /nodes/{node}/network`) when the API user lacks " +
 			"`SDN.Audit` or `SDN.Use` on `/sdn/zones/localnetwork/<iface>` (a grant on `/` propagates). " +
 			"When a refresh or the read after an update does not find the bridge in the interface list, the provider " +
@@ -277,10 +266,11 @@ func (r *ovsBridgeResource) Schema(
 			},
 			// OVS Bridge attributes
 			"ports": schema.SetAttribute{
-				Description: "The OVS bridge ports (`ovs_ports`).",
-				MarkdownDescription: "The OVS bridge ports (`ovs_ports`): physical interfaces, OVS bonds or " +
-					"OVS internal ports attached to the bridge. When unset, the provider reports the current " +
-					"ports without managing them.",
+				Description: "The interfaces the OVS bridge owns, e.g. physical NICs.",
+				MarkdownDescription: "The interfaces the OVS bridge owns (part of `ovs_ports`), e.g. physical NICs. " +
+					"OVS bonds and internal ports attached through their `ovs_bridge` are not listed here: Proxmox VE " +
+					"adds them to `ovs_ports` itself, and the provider keeps them when it writes this attribute. " +
+					"When unset, the provider reports the current ports without managing them.",
 				Optional:    true,
 				Computed:    true,
 				ElementType: types.StringType,
@@ -323,25 +313,32 @@ func (r *ovsBridgeResource) Configure(
 }
 
 func (r *ovsBridgeResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	var plan ovsBridgeResourceModel
+	var plan, config ovsBridgeResourceModel
 
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	body := plan.exportToNetworkInterfaceCreateUpdateBody(ctx, &resp.Diagnostics)
+	name := plan.Name.ValueString()
+	body := plan.exportToNetworkInterfaceCreateUpdateBody()
+
+	// `ovs_ports` is only sent when `ports` is configured; a new bridge has nothing attached yet.
+	if !config.Ports.IsNull() {
+		if ports := ovsPortsForWrite(plan.ownedPorts(ctx, &resp.Diagnostics), nil); ports != "" {
+			body.OVSPorts = &ports
+		}
+	}
+
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
 	err := r.client.Node(plan.NodeName.ValueString()).CreateNetworkInterface(ctx, body)
 	if err != nil {
-		resp.Diagnostics.AddError(
-			"Unable to Create OVS Bridge",
-			err.Error(),
-		)
+		resp.Diagnostics.AddError(fmt.Sprintf("Unable to Create OVS Bridge %q", name), err.Error())
 
 		return
 	}
@@ -352,7 +349,7 @@ func (r *ovsBridgeResource) Create(ctx context.Context, req resource.CreateReque
 
 	if !found && !resp.Diagnostics.HasError() {
 		resp.Diagnostics.AddError(
-			"Unable to Read OVS Bridge After Creation",
+			fmt.Sprintf("Unable to Read OVS Bridge %q After Creation", name),
 			fmt.Sprintf(
 				"Interface %q on node %q could not be found",
 				plan.Name.ValueString(), plan.NodeName.ValueString()),
@@ -372,48 +369,51 @@ func (r *ovsBridgeResource) Create(ctx context.Context, req resource.CreateReque
 	}
 }
 
-func (r *ovsBridgeResource) read(ctx context.Context, model *ovsBridgeResourceModel, diags *diag.Diagnostics) bool {
+// listInterfaces returns the node's interfaces and the OVS bonds and internal ports attached to the bridge.
+func (r *ovsBridgeResource) listInterfaces(
+	ctx context.Context,
+	model *ovsBridgeResourceModel,
+	diags *diag.Diagnostics,
+) ([]*nodes.NetworkInterfaceListResponseData, map[string]struct{}) {
 	ifaces, err := r.client.Node(model.NodeName.ValueString()).ListNetworkInterfaces(ctx)
 	if err != nil {
 		diags.AddError(
-			"Unable to List Network Interfaces",
+			fmt.Sprintf("Unable to List Network Interfaces on Node %q", model.NodeName.ValueString()),
 			err.Error(),
 		)
 
+		return nil, nil
+	}
+
+	return ifaces, ovsAttachedPorts(ifaces, model.Name.ValueString())
+}
+
+// readConfirmed reads the bridge from the node's interface list. A list miss is confirmed by the bridge's own GET:
+// the list hides bridges the caller has no SDN permission on. A failed lookup is not evidence of absence and is
+// reported as a diagnostic.
+func (r *ovsBridgeResource) readConfirmed(ctx context.Context, model *ovsBridgeResourceModel, diags *diag.Diagnostics) bool {
+	name := model.Name.ValueString()
+	summary := fmt.Sprintf("Unable to Read OVS Bridge %q", name)
+
+	ifaces, attached := r.listInterfaces(ctx, model, diags)
+
+	if diags.HasError() {
 		return false
 	}
 
 	for _, iface := range ifaces {
-		if iface.Iface != model.Name.ValueString() {
+		if iface.Iface != name {
 			continue
 		}
 
-		err = model.importFromNetworkInterfaceList(ctx, iface)
-		if err != nil {
-			diags.AddError(
-				"Unable to Read OVS Bridge",
-				err.Error(),
-			)
+		if err := model.importFromNetworkInterfaceList(ctx, iface, attached); err != nil {
+			diags.AddError(summary, err.Error())
 
 			return false
 		}
 
 		return true
 	}
-
-	return false
-}
-
-// readConfirmed is read with a list miss confirmed by the bridge's own GET: the list hides bridges the caller has no
-// SDN permission on. A failed lookup is not evidence of absence and is reported as a diagnostic.
-func (r *ovsBridgeResource) readConfirmed(ctx context.Context, model *ovsBridgeResourceModel, diags *diag.Diagnostics) bool {
-	found := r.read(ctx, model, diags)
-	if found || diags.HasError() {
-		return found
-	}
-
-	name := model.Name.ValueString()
-	summary := fmt.Sprintf("Unable to Read OVS Bridge %q", name)
 
 	iface, err := r.client.Node(model.NodeName.ValueString()).GetNetworkInterface(ctx, name)
 	if err != nil {
@@ -424,7 +424,7 @@ func (r *ovsBridgeResource) readConfirmed(ctx context.Context, model *ovsBridgeR
 		return false
 	}
 
-	if err := model.importFromNetworkInterfaceList(ctx, iface); err != nil {
+	if err := model.importFromNetworkInterfaceList(ctx, iface, attached); err != nil {
 		diags.AddError(summary, err.Error())
 
 		return false
@@ -463,19 +463,18 @@ func (r *ovsBridgeResource) Read(ctx context.Context, req resource.ReadRequest, 
 
 // Update updates an OVS Bridge interface.
 func (r *ovsBridgeResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan, state ovsBridgeResourceModel
+	var plan, state, config ovsBridgeResourceModel
 
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	body := plan.exportToNetworkInterfaceCreateUpdateBody(ctx, &resp.Diagnostics)
-	if resp.Diagnostics.HasError() {
-		return
-	}
+	name := plan.Name.ValueString()
+	body := plan.exportToNetworkInterfaceCreateUpdateBody()
 
 	var toDelete []string
 
@@ -487,23 +486,46 @@ func (r *ovsBridgeResource) Update(ctx context.Context, req resource.UpdateReque
 	attribute.CheckDelete(plan.Comment, state.Comment, &toDelete, "comments")
 	attribute.CheckDelete(plan.OVSOptions, state.OVSOptions, &toDelete, "ovs_options")
 
-	// `ports` is optional+computed: null in the plan means "not managed", so only an explicitly
-	// configured empty set removes the ports.
-	if attribute.IsDefined(plan.Ports) && len(plan.Ports.Elements()) == 0 &&
-		attribute.IsDefined(state.Ports) && len(state.Ports.Elements()) > 0 {
-		toDelete = append(toDelete, "ovs_ports")
+	// `ports` is optional+computed and the plan copies the state when it is unset, so only the configuration tells
+	// whether the ports are managed. When they are, the attached bonds and internal ports are sent along: PVE
+	// replaces `ovs_ports` as a whole and would detach them.
+	if !config.Ports.IsNull() {
+		_, attached := r.listInterfaces(ctx, &plan, &resp.Diagnostics)
+		owned := plan.ownedPorts(ctx, &resp.Diagnostics)
+
+		if resp.Diagnostics.HasError() {
+			return
+		}
+
+		for _, port := range owned {
+			if _, ok := attached[port]; ok {
+				resp.Diagnostics.AddAttributeError(
+					path.Root("ports"),
+					fmt.Sprintf("Unable to Update OVS Bridge %q", name),
+					fmt.Sprintf("%q is attached to the bridge through its own ovs_bridge attribute and must not be "+
+						"listed in ports.", port),
+				)
+			}
+		}
+
+		if resp.Diagnostics.HasError() {
+			return
+		}
+
+		if ports := ovsPortsForWrite(owned, attached); ports != "" {
+			body.OVSPorts = &ports
+		} else if attribute.IsDefined(state.Ports) && len(state.Ports.Elements()) > 0 {
+			toDelete = append(toDelete, "ovs_ports")
+		}
 	}
 
 	if len(toDelete) > 0 {
 		body.Delete = toDelete
 	}
 
-	err := r.client.Node(plan.NodeName.ValueString()).UpdateNetworkInterface(ctx, plan.Name.ValueString(), body)
+	err := r.client.Node(plan.NodeName.ValueString()).UpdateNetworkInterface(ctx, name, body)
 	if err != nil {
-		resp.Diagnostics.AddError(
-			"Unable to Update OVS Bridge",
-			err.Error(),
-		)
+		resp.Diagnostics.AddError(fmt.Sprintf("Unable to Update OVS Bridge %q", name), err.Error())
 
 		return
 	}
@@ -516,7 +538,7 @@ func (r *ovsBridgeResource) Update(ctx context.Context, req resource.UpdateReque
 
 	if !found {
 		resp.Diagnostics.AddError(
-			"Unable to Read OVS Bridge After Update",
+			fmt.Sprintf("Unable to Read OVS Bridge %q After Update", name),
 			fmt.Sprintf(
 				"Interface %q on node %q could not be found",
 				plan.Name.ValueString(), plan.NodeName.ValueString()),
@@ -542,19 +564,7 @@ func (r *ovsBridgeResource) Delete(ctx context.Context, req resource.DeleteReque
 		return
 	}
 
-	err := r.client.Node(state.NodeName.ValueString()).DeleteNetworkInterface(ctx, state.Name.ValueString())
-	if err != nil && !errors.Is(err, api.ErrResourceDoesNotExist) {
-		resp.Diagnostics.AddError(
-			"Unable to Delete OVS Bridge",
-			err.Error(),
-		)
-
-		return
-	}
-
-	if state.Reload.IsNull() || state.Reload.ValueBool() {
-		reloadNodeNetwork(ctx, r.client, state.NodeName.ValueString(), state.Timeout.ValueInt64(), &resp.Diagnostics)
-	}
+	deleteOVSInterface(ctx, r.client, "OVS Bridge", state.NodeName, state.Name, state.Reload, state.Timeout, &resp.Diagnostics)
 }
 
 func (r *ovsBridgeResource) ImportState(
@@ -562,36 +572,14 @@ func (r *ovsBridgeResource) ImportState(
 	req resource.ImportStateRequest,
 	resp *resource.ImportStateResponse,
 ) {
-	nodeName, iface, err := parseImportID(req.ID)
-	if err != nil {
-		resp.Diagnostics.AddError("Unable to Import OVS Bridge", err.Error())
-
-		return
-	}
-
-	state := ovsBridgeResourceModel{
-		ID:       types.StringValue(req.ID),
-		NodeName: types.StringValue(nodeName),
-		Name:     types.StringValue(iface),
-		Timeout:  types.Int64Value(int64(nodes.NetworkReloadTimeout.Seconds())),
-		Reload:   types.BoolValue(true),
-		Ports:    types.SetNull(types.StringType),
-	}
-
-	found := r.readConfirmed(ctx, &state, &resp.Diagnostics)
-
-	if resp.Diagnostics.HasError() {
-		return
-	}
-
-	if !found {
-		resp.Diagnostics.AddError(
-			"OVS Bridge Not Found",
-			fmt.Sprintf("Interface %q on node %q was not found", iface, nodeName),
-		)
-
-		return
-	}
-
-	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+	importOVSInterface(ctx, req, resp, "OVS Bridge", func(nodeName, iface string) *ovsBridgeResourceModel {
+		return &ovsBridgeResourceModel{
+			ID:       types.StringValue(req.ID),
+			NodeName: types.StringValue(nodeName),
+			Name:     types.StringValue(iface),
+			Timeout:  types.Int64Value(int64(nodes.NetworkReloadTimeout.Seconds())),
+			Reload:   types.BoolValue(true),
+			Ports:    types.SetNull(types.StringType),
+		}
+	}, r.readConfirmed)
 }
