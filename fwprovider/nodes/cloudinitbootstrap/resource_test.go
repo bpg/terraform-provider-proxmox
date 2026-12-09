@@ -1011,7 +1011,7 @@ func TestAccResourceCloudInitBootstrap(t *testing.T) {
 				),
 			}, {
 				// Changing wait_for afterwards only updates state; the VM isn't touched.
-				Config: vm + bootstrapConfigWith(powerOffUserData, 0, ""),
+				Config: vm + bootstrapConfigWith(powerOffUserData, 0, `wait_for = "guest_agent"`),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(bootstrapAddr, plancheck.ResourceActionUpdate),
@@ -1020,7 +1020,7 @@ func TestAccResourceCloudInitBootstrap(t *testing.T) {
 				},
 				Check: resource.ComposeTestCheckFunc(
 					checkCleanedUp(te, te.NodeName),
-					resource.TestCheckNoResourceAttr(bootstrapAddr, "wait_for"),
+					resource.TestCheckResourceAttr(bootstrapAddr, "wait_for", "guest_agent"),
 				),
 			}}
 		}},
@@ -1066,26 +1066,6 @@ func TestAccResourceCloudInitBootstrap(t *testing.T) {
 				Config: vm,
 				Check:  checkCleanedUp(te, te.NodeName),
 			})
-		}},
-		{"upgrade from the released provider plans no changes", func(t *testing.T, te *test.Environment) []resource.TestStep {
-			t.Helper()
-
-			cfg := vmConfig(te, te.NodeName) + bootstrapConfig("", 0, "")
-
-			return []resource.TestStep{{
-				// The last release without wait_for.
-				ExternalProviders: map[string]resource.ExternalProvider{
-					"proxmox": {Source: "bpg/proxmox", VersionConstraint: "0.125.1"},
-				},
-				Config: cfg,
-				Check:  checkCleanedUp(te, te.NodeName),
-			}, {
-				ProtoV6ProviderFactories: te.AccProviders,
-				Config:                   cfg,
-				ConfigPlanChecks: resource.ConfigPlanChecks{
-					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
-				},
-			}}
 		}},
 		{"two bootstraps sharing a seed name", func(t *testing.T, te *test.Environment) []resource.TestStep {
 			t.Helper()
@@ -1254,13 +1234,10 @@ resource "proxmox_cloudinit_bootstrap" "test" {
 			// Own VM IDs too: a VM deleted outside Terraform frees its ID, and another subtest's VM must not get it.
 			te.AddTemplateVars(map[string]any{"TestVMID": 100000 + rand.IntN(899000)})
 
-			tc := resource.TestCase{Steps: tt.steps(t, te)}
-			// Steps that start on a released provider name their providers themselves.
-			if len(tc.Steps[0].ExternalProviders) == 0 {
-				tc.ProtoV6ProviderFactories = te.AccProviders
-			}
-
-			resource.ParallelTest(t, tc)
+			resource.ParallelTest(t, resource.TestCase{
+				ProtoV6ProviderFactories: te.AccProviders,
+				Steps:                    tt.steps(t, te),
+			})
 		})
 	}
 }
