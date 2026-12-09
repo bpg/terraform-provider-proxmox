@@ -79,11 +79,15 @@ func (c *Client) ListVMImages(ctx context.Context, vmID int) ([]*DatastoreFileLi
 	})
 }
 
+const maxOfflineListAttempts = 3
+
 func (c *Client) listContent(
 	ctx context.Context,
 	reqBody *DatastoreFileListRequestBody,
 ) ([]*DatastoreFileListResponseData, error) {
 	resBody := &DatastoreFileListResponseBody{}
+
+	offlineAttempts := 0
 
 	err := retrygo.New(
 		retrygo.Context(ctx),
@@ -91,6 +95,18 @@ func (c *Client) listContent(
 			var httpError *api.HTTPError
 			if errors.As(err, &httpError) && httpError.Code == http.StatusForbidden {
 				return false
+			}
+
+			// PVE reads "disabled" from storage.cfg, so the answer cannot change between attempts.
+			if strings.Contains(err.Error(), fmt.Sprintf("storage '%s' is disabled", c.StorageName)) {
+				return false
+			}
+
+			// "not online" is one failed connection probe: a few attempts absorb a blip.
+			if strings.Contains(err.Error(), fmt.Sprintf("storage '%s' is not online", c.StorageName)) {
+				offlineAttempts++
+
+				return offlineAttempts < maxOfflineListAttempts
 			}
 
 			return !errors.Is(err, api.ErrResourceDoesNotExist)
