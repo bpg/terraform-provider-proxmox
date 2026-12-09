@@ -64,6 +64,31 @@ func checkInterfaceActive(te *test.Environment, iface string, want bool) resourc
 	}
 }
 
+// checkInterfaceAutostart asserts the autostart flag PVE reports for an interface. PVE omits the key when it is off.
+func checkInterfaceAutostart(te *test.Environment, iface string, want bool) resource.TestCheckFunc {
+	return func(_ *terraform.State) error {
+		ifaces, err := te.NodeClient().ListNetworkInterfaces(context.Background())
+		if err != nil {
+			return fmt.Errorf("listing network interfaces: %w", err)
+		}
+
+		for _, i := range ifaces {
+			if i.Iface != iface {
+				continue
+			}
+
+			got := i.Autostart != nil && bool(*i.Autostart)
+			if got != want {
+				return fmt.Errorf("interface %q: autostart = %t, want %t", iface, got, want)
+			}
+
+			return nil
+		}
+
+		return fmt.Errorf("interface %q not found on node", iface)
+	}
+}
+
 // reloadNode applies whatever is staged, so a test that leaves a pending change on purpose
 // does not hand the next test a dirty node.
 func reloadNode(te *test.Environment) resource.TestCheckFunc {
