@@ -62,7 +62,7 @@ resource "proxmox_virtual_environment_container" "ubuntu_container" {
   }
 
   operating_system {
-    template_file_id = proxmox_virtual_environment_download_file.ubuntu_2504_lxc_img.id
+    template_file_id = proxmox_download_file.ubuntu_2404_lxc_img.id
     # Or you can use a volume ID, as obtained from a "pvesm list <storage>"
     # template_file_id = "local:vztmpl/jammy-server-cloudimg-amd64.tar.gz"
     type = "ubuntu"
@@ -75,11 +75,11 @@ resource "proxmox_virtual_environment_container" "ubuntu_container" {
   }
 }
 
-resource "proxmox_virtual_environment_download_file" "ubuntu_2504_lxc_img" {
+resource "proxmox_download_file" "ubuntu_2404_lxc_img" {
   content_type = "vztmpl"
   datastore_id = "local"
   node_name    = "first-node"
-  url          = "https://mirrors.servercentral.com/ubuntu-cloud-images/releases/25.04/release/ubuntu-25.04-server-cloudimg-amd64-root.tar.xz"
+  url          = "https://cloud-images.ubuntu.com/minimal/releases/noble/release/ubuntu-24.04-minimal-cloudimg-amd64-root.tar.xz"
 }
 
 resource "random_password" "ubuntu_container_password" {
