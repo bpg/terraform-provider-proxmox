@@ -84,7 +84,11 @@ func (m *linuxVLANResourceModel) importFromNetworkInterfaceList(iface *nodes.Net
 	m.Gateway = customtypes.NewIPAddrPointerValue(iface.Gateway)
 	m.Address6 = customtypes.NewIPCIDRPointerValue(iface.CIDR6)
 	m.Gateway6 = customtypes.NewIPAddrPointerValue(iface.Gateway6)
+
 	m.Autostart = types.BoolPointerValue(iface.Autostart.PointerBool())
+	if m.Autostart.IsNull() {
+		m.Autostart = types.BoolValue(false)
+	}
 
 	if iface.MTU != nil {
 		if v, err := strconv.Atoi(*iface.MTU); err == nil {
