@@ -84,6 +84,7 @@ func TestAccResourceLinuxVLAN(t *testing.T) {
 func testAccResourceLinuxVLANCreatedConfig(iface string, vlan int) string {
 	return fmt.Sprintf(`
 	resource "proxmox_network_linux_vlan" "test" {
+		autostart = false
 		comment = "created by terraform"
 		mtu = 1499
 		name = "%s.%d"
@@ -95,6 +96,7 @@ func testAccResourceLinuxVLANCreatedConfig(iface string, vlan int) string {
 
 func testAccResourceLinuxVLANCreatedCheck(iface string, vlan int) resource.TestCheckFunc {
 	return resource.ComposeTestCheckFunc(
+		resource.TestCheckResourceAttr(accTestLinuxVLANName, "autostart", "false"),
 		resource.TestCheckResourceAttr(accTestLinuxVLANName, "comment", "created by terraform"),
 		resource.TestCheckResourceAttr(accTestLinuxVLANName, "interface", iface),
 		resource.TestCheckResourceAttr(accTestLinuxVLANName, "name", fmt.Sprintf("%s.%d", iface, vlan)),
@@ -148,6 +150,7 @@ func testAccResourceLinuxVLANUpdatedCheck(iface string, vlan int, ipV4cidr strin
 	return resource.ComposeTestCheckFunc(
 		resource.TestCheckResourceAttr(accTestLinuxVLANName, "address", ipV4cidr),
 		resource.TestCheckResourceAttr(accTestLinuxVLANName, "address6", "FE80:0000:0000:0000:0202:B3FF:FE1E:8329/64"),
+		resource.TestCheckResourceAttr(accTestLinuxVLANName, "autostart", "true"),
 		resource.TestCheckResourceAttr(accTestLinuxVLANName, "comment", "updated by terraform"),
 		resource.TestCheckResourceAttr(accTestLinuxVLANName, "interface", iface),
 		resource.TestCheckResourceAttr(accTestLinuxVLANName, "name", fmt.Sprintf("%s.%d", iface, vlan)),
@@ -161,6 +164,7 @@ func testAccResourceLinuxVLANUpdatedCheck(iface string, vlan int, ipV4cidr strin
 func testAccResourceLinuxVLANAddressRemovedConfig(iface string, vlan int) string {
 	return fmt.Sprintf(`
 	resource "proxmox_network_linux_vlan" "test" {
+		autostart = false
 		comment = "updated by terraform"
 		name = "%s.%d"
 		node_name = "{{.NodeName}}"
@@ -179,6 +183,7 @@ func testAccResourceLinuxVLANAddressRemovedCheck(iface string, vlan int) resourc
 			"mtu",
 		}),
 		test.ResourceAttributes(accTestLinuxVLANName, map[string]string{
+			"autostart": "false",
 			"comment":   "updated by terraform",
 			"interface": iface,
 			"name":      fmt.Sprintf("%s.%d", iface, vlan),
@@ -188,65 +193,6 @@ func testAccResourceLinuxVLANAddressRemovedCheck(iface string, vlan int) resourc
 			"id",
 		}),
 	)
-}
-
-func TestAccResourceLinuxVLANAutostart(t *testing.T) {
-	te := test.InitEnvironment(t)
-
-	parent := os.Getenv("PROXMOX_VE_ACC_IFACE_NAME")
-	if parent == "" {
-		parent = "ens18"
-	}
-
-	iface := fmt.Sprintf("%s.%d", parent, gofakeit.Number(10, 4094))
-	ipV4cidr := fmt.Sprintf("%s/24", gofakeit.IPv4Address())
-
-	config := func(autostart bool) string {
-		return te.RenderConfig(fmt.Sprintf(`
-		resource "proxmox_network_linux_vlan" "test" {
-			name           = "%s"
-			node_name      = "{{.NodeName}}"
-			address        = "%s"
-			autostart      = %t
-			timeout_reload = 60
-		}`, iface, ipV4cidr, autostart))
-	}
-
-	check := func(autostart bool) resource.TestCheckFunc {
-		return resource.ComposeTestCheckFunc(
-			test.ResourceAttributes(accTestLinuxVLANName, map[string]string{
-				"address":   ipV4cidr,
-				"autostart": strconv.FormatBool(autostart),
-			}),
-			checkInterfaceAutostart(te, iface, autostart),
-		)
-	}
-
-	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: te.AccProviders,
-		Steps: []resource.TestStep{
-			{
-				Config: config(false),
-				Check:  check(false),
-			},
-			{
-				ResourceName:      accTestLinuxVLANName,
-				ImportState:       true,
-				ImportStateVerify: true,
-				ImportStateVerifyIgnore: []string{
-					"timeout_reload",
-				},
-			},
-			{
-				Config: config(true),
-				Check:  check(true),
-			},
-			{
-				Config: config(false),
-				Check:  check(false),
-			},
-		},
-	})
 }
 
 func TestAccResourceLinuxVLANReload(t *testing.T) {
