@@ -34,7 +34,7 @@ terraform {
   required_providers {
     proxmox = {
       source  = "bpg/proxmox"
-      version = "~> 0.125.1" # x-release-please-version
+      version = "~> 0.125.2" # x-release-please-version
     }
   }
 }
@@ -59,7 +59,7 @@ terraform {
   required_providers {
     proxmox = {
       source  = "bpg/proxmox"
-      version = "~> 0.125.1" # x-release-please-version
+      version = "~> 0.125.2" # x-release-please-version
     }
   }
 }
