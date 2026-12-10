@@ -2659,6 +2659,36 @@ func mountPointResizes(oldList, newList []any, configVolumes []string) []*contai
 	return resizes
 }
 
+// containerUpdatePassthroughDevices returns the passthrough devices to set from newList, and the `devN` keys to delete
+// for devices dropped from oldList. Without the deletes, removing the last device sends a request with no options.
+func containerUpdatePassthroughDevices(oldList, newList []any) (containers.CustomPassthroughDevices, []string) {
+	passthroughDevices := make(containers.CustomPassthroughDevices, len(newList))
+
+	for i, dp := range newList {
+		devicePassthroughMap := dp.(map[string]any)
+
+		denyWrite := types.CustomBool(devicePassthroughMap[mkDevicePassthroughDenyWrite].(bool))
+		gid := devicePassthroughMap[mkDevicePassthroughGID].(int)
+		mode := devicePassthroughMap[mkDevicePassthroughMode].(string)
+		uid := devicePassthroughMap[mkDevicePassthroughUID].(int)
+
+		passthroughDevices[fmt.Sprintf("dev%d", i)] = &containers.CustomPassthroughDevice{
+			DenyWrite: &denyWrite,
+			GID:       &gid,
+			Mode:      &mode,
+			Path:      devicePassthroughMap[mkDevicePassthroughPath].(string),
+			UID:       &uid,
+		}
+	}
+
+	var deletes []string
+	for i := len(newList); i < len(oldList); i++ {
+		deletes = append(deletes, fmt.Sprintf("dev%d", i))
+	}
+
+	return passthroughDevices, deletes
+}
+
 func containerGetMountPointsMap(mountPoint []any) (containers.CustomMountPoints, error) {
 	mountPointsMap := make(containers.CustomMountPoints, len(mountPoint))
 
@@ -4172,34 +4202,15 @@ func containerUpdate(ctx context.Context, d *schema.ResourceData, m any) (update
 
 	// Prepare the new device passthrough configuration.
 	if d.HasChange(mkDevicePassthrough) {
-		_, newDevicePassthrough := d.GetChange(mkDevicePassthrough)
+		oldDevicePassthrough, newDevicePassthrough := d.GetChange(mkDevicePassthrough)
 
-		devicePassthrough := newDevicePassthrough.([]any)
-		passthroughDevices := make(
-			containers.CustomPassthroughDevices,
-			len(devicePassthrough),
-		)
+		oldList, _ := oldDevicePassthrough.([]any)
+		newList, _ := newDevicePassthrough.([]any)
 
-		for i, dp := range devicePassthrough {
-			devicePassthroughMap := dp.(map[string]any)
-			devicePassthroughObject := containers.CustomPassthroughDevice{}
-
-			denyWrite := types.CustomBool(devicePassthroughMap[mkDevicePassthroughDenyWrite].(bool))
-			gid := devicePassthroughMap[mkDevicePassthroughGID].(int)
-			mode := devicePassthroughMap[mkDevicePassthroughMode].(string)
-			path := devicePassthroughMap[mkDevicePassthroughPath].(string)
-			uid := devicePassthroughMap[mkDevicePassthroughUID].(int)
-
-			devicePassthroughObject.DenyWrite = &denyWrite
-			devicePassthroughObject.GID = &gid
-			devicePassthroughObject.Mode = &mode
-			devicePassthroughObject.Path = path
-			devicePassthroughObject.UID = &uid
-
-			passthroughDevices[fmt.Sprintf("dev%d", i)] = &devicePassthroughObject
-		}
+		passthroughDevices, deletes := containerUpdatePassthroughDevices(oldList, newList)
 
 		updateBody.PassthroughDevices = passthroughDevices
+		updateBody.Delete = append(updateBody.Delete, deletes...)
 
 		rebootRequired = true
 		bodyDirty = true
