@@ -369,7 +369,7 @@ output "ubuntu_vm_public_key" {
     - `mapping` - (Optional) The cluster-wide resource mapping name of the device, for example "usbdevice". Use either this or `host`.
     - `usb3` - (Optional) Makes the USB device a USB3 device for the VM
         (defaults to `false`).
-- `initialization` - (Optional) The cloud-init configuration. To run cloud-init once without a cloud-init drive, SSH or snippets, use [`proxmox_cloudinit_bootstrap`](cloudinit_bootstrap.md) instead.
+- `initialization` - (Optional) The cloud-init configuration. To pass a full cloud-config without SSH or snippets, see [`proxmox_cloudinit_bootstrap`](cloudinit_bootstrap.md).
     - `datastore_id` - (Optional) The identifier for the datastore to create the
         cloud-init disk in (defaults to `local-lvm`).
     - `interface` - (Optional) The hardware interface to connect the cloud-init

@@ -10,12 +10,12 @@ description: |-
 
 There are three ways to give a VM a cloud-init configuration:
 
-|                                     | Native `initialization` | Custom snippets                               | `proxmox_cloudinit_bootstrap`                    |
-| ----------------------------------- | ----------------------- | --------------------------------------------- | ------------------------------------------------ |
-| Needs SSH and a snippets datastore  | No                      | Yes                                           | No                                               |
-| Leaves a drive or file on the node  | Yes, a cloud-init drive | Yes, a cloud-init drive and the snippet files | No, the seed ISO is removed once cloud-init ends |
-| Waits for cloud-init to finish      | No                      | No                                            | Yes                                              |
-| Can be changed after the first boot | Yes                     | Yes                                           | No, replace the VM instead                       |
+|                                     | Native `initialization` | Custom snippets                                    | `proxmox_cloudinit_bootstrap`                            |
+| ----------------------------------- | ----------------------- | -------------------------------------------------- | -------------------------------------------------------- |
+| Needs SSH and a snippets datastore  | No                      | Yes                                                | No                                                       |
+| Leaves a drive or file on the node  | Yes, a cloud-init drive | Yes, a cloud-init drive and the snippet files      | No, the seed ISO is removed after a successful bootstrap |
+| Waits for cloud-init to finish      | No                      | No                                                 | Yes                                                      |
+| Can be changed after the first boot | Yes                     | Yes, but a new `user_data_file_id` replaces the VM | No, replace the VM instead                               |
 
 ## Native Proxmox Cloud-Init Support
 
