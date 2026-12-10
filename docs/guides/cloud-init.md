@@ -279,12 +279,24 @@ resource "proxmox_virtual_environment_vm" "example" {
   }
 }
 
+data "local_file" "ssh_public_key" {
+  filename = "./id_rsa.pub"
+}
+
 resource "proxmox_cloudinit_bootstrap" "example" {
   vm_id        = proxmox_virtual_environment_vm.example.vm_id
   datastore_id = "local"
 
   user_data = <<-EOT
     #cloud-config
+    users:
+      - default
+      - name: ubuntu
+        groups: [sudo]
+        shell: /bin/bash
+        ssh_authorized_keys:
+          - ${trimspace(data.local_file.ssh_public_key.content)}
+        sudo: ALL=(ALL) NOPASSWD:ALL
     packages: [qemu-guest-agent]
     runcmd:
       - [systemctl, enable, --now, qemu-guest-agent]
