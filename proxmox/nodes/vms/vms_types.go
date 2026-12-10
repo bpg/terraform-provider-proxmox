@@ -316,6 +316,7 @@ type GetStatusResponseBody struct {
 type GetStatusResponseData struct {
 	AgentEnabled     *types.CustomBool `json:"agent,omitempty"`
 	CPUCount         *int64            `json:"cpus,omitempty"`
+	HA               *GetStatusHA      `json:"ha,omitempty"`
 	Lock             *string           `json:"lock,omitempty"`
 	MemoryAllocation *int64            `json:"maxmem,omitempty"`
 	Name             *string           `json:"name,omitempty"`
@@ -327,6 +328,11 @@ type GetStatusResponseData struct {
 	Tags             *string           `json:"tags,omitempty"`
 	Uptime           *int              `json:"uptime,omitempty"`
 	VMID             *int              `json:"vmid,omitempty"`
+}
+
+// GetStatusHA contains the HA state of a virtual machine status response.
+type GetStatusHA struct {
+	Managed types.CustomBool `json:"managed"`
 }
 
 // ListResponseBody contains the body from a virtual machine list response.
