@@ -154,6 +154,21 @@ func (r *clusterOptionsResource) Schema(
 				Optional:    true,
 				CustomType:  customtypes.IPCIDRType{},
 			},
+			"replication_type": schema.StringAttribute{
+				Description: "Cluster wide replication type.",
+				MarkdownDescription: "Cluster wide replication type. Must be `secure` | `insecure` " +
+					"(default is `secure`).",
+				Optional: true,
+				Validators: []validator.String{stringvalidator.OneOf([]string{
+					"secure",
+					"insecure",
+				}...)},
+			},
+			"replication_cidr": schema.StringAttribute{
+				Description: "Cluster wide replication network CIDR.",
+				Optional:    true,
+				CustomType:  customtypes.IPCIDRType{},
+			},
 			"next_id": schema.SingleNestedAttribute{
 				Attributes: map[string]schema.Attribute{
 					"lower": schema.Int64Attribute{
@@ -457,6 +472,7 @@ func (r *clusterOptionsResource) Update(
 	checkCompositeDelete(plan.migrationData(), state.migrationData(), &toDelete, "migration")
 	checkCompositeDelete(plan.nextIDData(), state.nextIDData(), &toDelete, "next-id")
 	checkCompositeDelete(plan.notifyData(), state.notifyData(), &toDelete, "notify")
+	checkCompositeDelete(plan.replicationData(), state.replicationData(), &toDelete, "replication")
 
 	attribute.CheckDelete(plan.EmailFrom, state.EmailFrom, &toDelete, "email_from")
 	attribute.CheckDelete(plan.Language, state.Language, &toDelete, "language")
@@ -526,6 +542,10 @@ func (r *clusterOptionsResource) Delete(
 
 	if state.notifyData() != "" {
 		toDelete = append(toDelete, "notify")
+	}
+
+	if state.replicationData() != "" {
+		toDelete = append(toDelete, "replication")
 	}
 
 	if attribute.IsDefined(state.EmailFrom) {

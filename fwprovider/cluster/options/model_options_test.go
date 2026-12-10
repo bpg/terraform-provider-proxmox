@@ -7,11 +7,14 @@
 package options
 
 import (
+	"encoding/json"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	customtypes "github.com/bpg/terraform-provider-proxmox/fwprovider/types"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/cluster"
 )
 
@@ -108,4 +111,74 @@ type attrInt64 interface {
 	IsNull() bool
 	ValueInt64() int64
 	String() string
+}
+
+// TestReplication covers the mapping of the cluster-wide `replication` property string
+// ("type=<secure|insecure>,network=<CIDR>") to and from the model.
+func TestReplication(t *testing.T) {
+	t.Parallel()
+
+	t.Run("toAPI serializes type and network", func(t *testing.T) {
+		t.Parallel()
+
+		m := &clusterOptionsModel{
+			ReplicationType:    types.StringValue("insecure"),
+			ReplicationNetwork: customtypes.NewIPCIDRPointerValue(new("10.1.0.0/16")),
+		}
+
+		body := m.toAPI()
+		require.NotNil(t, body.Replication)
+		assert.Equal(t, "type=insecure,network=10.1.0.0/16", *body.Replication)
+	})
+
+	t.Run("toAPI serializes a single field", func(t *testing.T) {
+		t.Parallel()
+
+		m := &clusterOptionsModel{
+			ReplicationType:    types.StringNull(),
+			ReplicationNetwork: customtypes.NewIPCIDRPointerValue(new("10.1.0.0/16")),
+		}
+
+		body := m.toAPI()
+		require.NotNil(t, body.Replication)
+		assert.Equal(t, "network=10.1.0.0/16", *body.Replication)
+	})
+
+	t.Run("toAPI omits replication when unset", func(t *testing.T) {
+		t.Parallel()
+
+		m := &clusterOptionsModel{
+			ReplicationType:    types.StringNull(),
+			ReplicationNetwork: customtypes.NewIPCIDRPointerValue(nil),
+		}
+
+		assert.Nil(t, m.toAPI().Replication)
+		assert.Empty(t, m.replicationData())
+	})
+
+	t.Run("fromAPI reads the replication object", func(t *testing.T) {
+		t.Parallel()
+
+		resp := &cluster.OptionsResponseData{}
+		require.NoError(t, json.Unmarshal(
+			[]byte(`{"replication":{"type":"insecure","network":"10.1.0.0/16"}}`), resp,
+		))
+
+		m := &clusterOptionsModel{}
+		require.NoError(t, m.fromAPI(resp))
+		assert.Equal(t, "insecure", m.ReplicationType.ValueString())
+		assert.Equal(t, "10.1.0.0/16", m.ReplicationNetwork.ValueString())
+	})
+
+	t.Run("fromAPI nulls replication when absent", func(t *testing.T) {
+		t.Parallel()
+
+		m := &clusterOptionsModel{
+			ReplicationType:    types.StringValue("insecure"),
+			ReplicationNetwork: customtypes.NewIPCIDRPointerValue(new("10.1.0.0/16")),
+		}
+		require.NoError(t, m.fromAPI(&cluster.OptionsResponseData{}))
+		assert.True(t, m.ReplicationType.IsNull())
+		assert.True(t, m.ReplicationNetwork.IsNull())
+	})
 }

@@ -41,6 +41,10 @@ type migration struct {
 	Network *string `json:"network,omitempty"`
 	Type    *string `json:"type,omitempty"`
 }
+type replication struct {
+	Network *string `json:"network,omitempty"`
+	Type    *string `json:"type,omitempty"`
+}
 
 type haSettings struct {
 	ShutdownPolicy *string `json:"shutdown_policy,omitempty"`
@@ -79,6 +83,7 @@ type OptionsResponseData struct {
 	HASettings                *haSettings        `json:"ha,omitempty"`
 	TagStyle                  *tagStyle          `json:"tag-style,omitempty"`
 	Migration                 *migration         `json:"migration,omitempty"`
+	Replication               *replication       `json:"replication,omitempty"`
 	Webauthn                  *webauthn          `json:"webauthn,omitempty"`
 	NextID                    *nextID            `json:"next-id,omitempty"`
 	Notify                    *notify            `json:"notify,omitempty"`
@@ -96,6 +101,7 @@ type OptionsRequestData struct {
 	HASettings                *string  `json:"ha,omitempty"              url:"ha,omitempty"`
 	TagStyle                  *string  `json:"tag-style,omitempty"       url:"tag-style,omitempty"`
 	Migration                 *string  `json:"migration,omitempty"       url:"migration,omitempty"`
+	Replication               *string  `json:"replication,omitempty"     url:"replication,omitempty"`
 	Webauthn                  *string  `json:"webauthn,omitempty"        url:"webauthn,omitempty"`
 	NextID                    *string  `json:"next-id,omitempty"         url:"next-id,omitempty"`
 	Notify                    *string  `json:"notify,omitempty"          url:"notify,omitempty"`
