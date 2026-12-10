@@ -1,0 +1,44 @@
+---
+layout: page
+title: {{.Name}}
+parent: Resources
+subcategory: Virtual Environment
+description: |-
+{{ .Description | plainmarkdown | trimspace | prefixlines "  " }}
+---
+
+# {{.Type}}: {{.Name}}
+
+{{ .Description | trimspace }}
+
+This resource wraps the `/cluster/jobs/realm-sync` API and manages a scheduled
+realm synchronization job. It is distinct from `proxmox_realm_sync`, which
+triggers a single one-shot synchronization.
+
+{{ if .HasExample -}}
+## Example Usage
+
+{{ codefile "terraform" .ExampleFile }}
+{{- end }}
+
+{{ .SchemaMarkdown | trimspace }}
+{{- if .HasImport }}
+
+## Import
+
+Import is supported using the following syntax:
+
+{{ codefile "shell" .ImportFile }}
+{{- end }}
+
+## Behavior Notes
+
+- This resource manages a **scheduled** realm sync job that Proxmox runs
+  automatically according to `schedule`. It does not perform an immediate
+  synchronization; use `proxmox_realm_sync` to trigger a one-shot sync.
+- The `realm` attribute is immutable: changing it replaces the job. The realm
+  must already exist and be of LDAP or AD type when the job is created;
+  Proxmox rejects the job otherwise.
+- `enable_new` and `enabled` default to `true`, matching the Proxmox defaults.
+- Destroying the resource removes the scheduled job from the cluster; it does
+  not undo users or groups that previous runs may have synchronized.

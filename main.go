@@ -116,6 +116,8 @@ import (
 //go:generate cp ./build/docs-gen/resources/realm_ldap.md ./docs/resources/
 //go:generate cp ./build/docs-gen/resources/realm_openid.md ./docs/resources/
 //go:generate cp ./build/docs-gen/resources/realm_sync.md ./docs/resources/
+//go:generate cp ./build/docs-gen/resources/realm_sync_job.md ./docs/resources/
+//go:generate cp ./build/docs-gen/data-sources/realm_sync_jobs.md ./docs/data-sources/
 //go:generate cp ./build/docs-gen/resources/user_token.md ./docs/resources/
 //go:generate cp ./build/docs-gen/resources/virtual_environment_acl.md ./docs/resources/
 //go:generate cp ./build/docs-gen/resources/acme_account.md ./docs/resources/

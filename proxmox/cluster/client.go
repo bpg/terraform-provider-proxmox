@@ -18,6 +18,7 @@ import (
 	"github.com/bpg/terraform-provider-proxmox/proxmox/cluster/ha"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/cluster/mapping"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/cluster/metrics"
+	"github.com/bpg/terraform-provider-proxmox/proxmox/cluster/realm_sync"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/cluster/replications"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/cluster/sdn/applier"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/cluster/sdn/controllers"
@@ -63,6 +64,11 @@ func (c *Client) ACME() *acme.Client {
 // Backup returns a client for managing cluster backup jobs.
 func (c *Client) Backup() *backup.Client {
 	return &backup.Client{Client: c}
+}
+
+// RealmSyncJobs returns a client for managing cluster realm sync jobs.
+func (c *Client) RealmSyncJobs() *realm_sync.Client {
+	return &realm_sync.Client{Client: c}
 }
 
 // Ceph returns a client for managing the cluster's Ceph resources.

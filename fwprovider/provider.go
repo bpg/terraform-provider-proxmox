@@ -33,6 +33,7 @@ import (
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/cluster/hardwaremapping"
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/cluster/metrics"
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/cluster/options"
+	"github.com/bpg/terraform-provider-proxmox/fwprovider/cluster/realm_sync"
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/cluster/replication"
 	sdnapplier "github.com/bpg/terraform-provider-proxmox/fwprovider/cluster/sdn/applier"
 	sdncontroller "github.com/bpg/terraform-provider-proxmox/fwprovider/cluster/sdn/controller"
@@ -753,6 +754,7 @@ func (p *proxmoxProvider) Resources(_ context.Context) []func() resource.Resourc
 		storage.NewZFSPoolStorageShortResource,
 		vm.NewResource,
 		vm.NewShortResource,
+		realm_sync.NewResource,
 		replication.NewResource,
 		replication.NewShortResource,
 	}
@@ -831,6 +833,7 @@ func (p *proxmoxProvider) DataSources(_ context.Context) []func() datasource.Dat
 		sdncontroller.NewEVPNControllerDataSource, // proxmox_sdn_controller_evpn
 		vm.NewDataSource,
 		vm.NewShortDataSource,
+		realm_sync.NewDataSource,
 		replication.NewDataSource,
 		replication.NewShortDataSource,
 		replication.NewReplicationsDataSource,
