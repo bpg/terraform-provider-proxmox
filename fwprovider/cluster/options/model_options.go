@@ -63,6 +63,8 @@ type clusterOptionsModel struct {
 	MigrationType                  types.String               `tfsdk:"migration_type"`
 	NextID                         *clusterOptionsNextIDModel `tfsdk:"next_id"`
 	Notify                         *clusterOptionsNotifyModel `tfsdk:"notify"`
+	ReplicationNetwork             customtypes.IPCIDRValue    `tfsdk:"replication_cidr"`
+	ReplicationType                types.String               `tfsdk:"replication_type"`
 }
 
 type clusterOptionsNextIDModel struct {
@@ -113,6 +115,22 @@ func (m *clusterOptionsModel) migrationData() string {
 	}
 
 	return ""
+}
+
+// replicationData returns replication settings parameter string for API, if any of replication
+// settings are defined, otherwise empty string is returned.
+func (m *clusterOptionsModel) replicationData() string {
+	var replicationDataParams []string
+
+	if attribute.IsDefined(m.ReplicationType) {
+		replicationDataParams = append(replicationDataParams, fmt.Sprintf("type=%s", m.ReplicationType.ValueString()))
+	}
+
+	if attribute.IsDefined(m.ReplicationNetwork) {
+		replicationDataParams = append(replicationDataParams, fmt.Sprintf("network=%s", m.ReplicationNetwork.ValueString()))
+	}
+
+	return strings.Join(replicationDataParams, ",")
 }
 
 // nextIDData returns settings for the "next-id" parameter string of the Proxmox VE API, if defined, otherwise an empty
@@ -335,6 +353,11 @@ func (m *clusterOptionsModel) toAPI() *cluster.OptionsRequestData {
 		body.Migration = &migrationData
 	}
 
+	replicationData := m.replicationData()
+	if replicationData != "" {
+		body.Replication = &replicationData
+	}
+
 	return body
 }
 
@@ -407,6 +430,14 @@ func (m *clusterOptionsModel) fromAPI(opts *cluster.OptionsResponseData) error {
 	} else {
 		m.MigrationType = types.StringNull()
 		m.MigrationNetwork = customtypes.NewIPCIDRPointerValue(nil)
+	}
+
+	if opts.Replication != nil {
+		m.ReplicationType = types.StringPointerValue(opts.Replication.Type)
+		m.ReplicationNetwork = customtypes.NewIPCIDRPointerValue(opts.Replication.Network)
+	} else {
+		m.ReplicationType = types.StringNull()
+		m.ReplicationNetwork = customtypes.NewIPCIDRPointerValue(nil)
 	}
 
 	if opts.NextID != nil {

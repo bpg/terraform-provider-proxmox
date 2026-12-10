@@ -79,6 +79,8 @@ func testAccResourceClusterOptionsCreatedConfig() string {
 		max_workers               = 5
 		migration_cidr            = "10.0.0.0/8"
 		migration_type            = "secure"
+		replication_cidr          = "10.1.0.0/16"
+		replication_type          = "insecure"
     bandwidth_limit_restore   = 777777
 		next_id = {
 		  lower = %d
@@ -115,6 +117,8 @@ func testAccResourceClusterOptionsCreatedCheck() resource.TestCheckFunc {
 		resource.TestCheckResourceAttr(accTestClusterOptionsName, "max_workers", "5"),
 		resource.TestCheckResourceAttr(accTestClusterOptionsName, "migration_cidr", "10.0.0.0/8"),
 		resource.TestCheckResourceAttr(accTestClusterOptionsName, "migration_type", "secure"),
+		resource.TestCheckResourceAttr(accTestClusterOptionsName, "replication_cidr", "10.1.0.0/16"),
+		resource.TestCheckResourceAttr(accTestClusterOptionsName, "replication_type", "insecure"),
 		resource.TestCheckResourceAttr(
 			accTestClusterOptionsName,
 			"next_id.lower",
@@ -172,6 +176,7 @@ func testAccResourceClusterOptionsUpdatedConfig() string {
     language                  = "en"
     migration_cidr            = "10.0.0.1/8"
     migration_type            = "secure"
+    replication_cidr          = "10.2.0.0/16"
 		next_id = {
 		  lower = 555
 			upper = 666
@@ -198,6 +203,8 @@ func testAccResourceClusterOptionsUpdatedCheck() resource.TestCheckFunc {
 		resource.TestCheckResourceAttr(accTestClusterOptionsName, "language", "en"),
 		resource.TestCheckResourceAttr(accTestClusterOptionsName, "migration_cidr", "10.0.0.1/8"),
 		resource.TestCheckResourceAttr(accTestClusterOptionsName, "migration_type", "secure"),
+		resource.TestCheckResourceAttr(accTestClusterOptionsName, "replication_cidr", "10.2.0.0/16"),
+		resource.TestCheckNoResourceAttr(accTestClusterOptionsName, "replication_type"),
 		resource.TestCheckResourceAttr(accTestClusterOptionsName, "next_id.lower", "555"),
 		resource.TestCheckResourceAttr(accTestClusterOptionsName, "next_id.upper", "666"),
 		resource.TestCheckResourceAttr(accTestClusterOptionsName, "notify.ha_fencing_mode", "always"),
@@ -220,5 +227,7 @@ func testAccResourceClusterOptionsUpdatedCheck() resource.TestCheckFunc {
 		resource.TestCheckNoResourceAttr(accTestClusterOptionsName, "http_proxy"),
 		resource.TestCheckNoResourceAttr(accTestClusterOptionsName, "keyboard"),
 		resource.TestCheckNoResourceAttr(accTestClusterOptionsName, "max_workers"),
+		resource.TestCheckNoResourceAttr(accTestClusterOptionsName, "replication_cidr"),
+		resource.TestCheckNoResourceAttr(accTestClusterOptionsName, "replication_type"),
 	)
 }

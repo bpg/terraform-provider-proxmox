@@ -7,6 +7,8 @@ resource "proxmox_cluster_options" "options" {
   max_workers               = 5
   migration_cidr            = "10.0.0.0/8"
   migration_type            = "secure"
+  replication_cidr          = "10.1.0.0/16"
+  replication_type          = "secure"
   next_id = {
     lower = 100
     upper = 999999999

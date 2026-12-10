@@ -23,6 +23,8 @@ resource "proxmox_cluster_options" "options" {
   max_workers               = 5
   migration_cidr            = "10.0.0.0/8"
   migration_type            = "secure"
+  replication_cidr          = "10.1.0.0/16"
+  replication_type          = "secure"
   next_id = {
     lower = 100
     upper = 999999999
@@ -68,6 +70,8 @@ resource "proxmox_cluster_options" "options" {
 - `migration_type` (String) Cluster wide migration type. Must be `secure` | `insecure` (default is `secure`).
 - `next_id` (Attributes) The ranges for the next free VM ID auto-selection pool. (see [below for nested schema](#nestedatt--next_id))
 - `notify` (Attributes) Cluster-wide notification settings. (see [below for nested schema](#nestedatt--notify))
+- `replication_cidr` (String) Cluster wide replication network CIDR.
+- `replication_type` (String) Cluster wide replication type. Must be `secure` | `insecure` (default is `secure`).
 
 ### Read-Only
 
