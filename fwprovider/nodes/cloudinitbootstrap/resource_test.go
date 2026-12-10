@@ -1056,7 +1056,7 @@ func TestAccResourceCloudInitBootstrap(t *testing.T) {
 				// A guest that never powers off times out with what user_data is missing, and keeps the seed attached.
 				PreConfig:   func() { requireNoSeed(t, te); setAllowReboot(t, te, true) },
 				Config:      cfg(noPowerOffUserData, 90, ""),
-				ExpectError: regexp.MustCompile(`timed\s+out\s+after\s+1m30s\s+waiting\s+for\s+the\s+guest\s+to\s+power\s+off.\s+user_data\s+must\s+end\s+by\s+powering`),
+				ExpectError: regexp.MustCompile(`timed\s+out\s+after\s+1m30s\s+waiting\s+for\s+the\s+guest\s+to\s+power\s+off.\s+user_data\s+must\s+end\s+by\s+powering(?s:.*)won't\s+power\s+off\s+again`),
 			}, resource.TestStep{
 				PreConfig:          func() { requireSeedAttached(t, te) },
 				RefreshState:       true,

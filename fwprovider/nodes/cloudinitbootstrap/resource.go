@@ -229,7 +229,7 @@ func defaultFileName(vmID int64) string {
 	return fmt.Sprintf("cloudinit-bootstrap-%d.iso", vmID)
 }
 
-// seedCleanupError means cloud-init finished, so the VM is bootstrapped, but removing the seed ISO failed.
+// seedCleanupError means the wait ended well, so the VM is bootstrapped, but removing the seed ISO failed.
 type seedCleanupError struct{ error }
 
 // manualCleanup says how to remove a seed ISO by hand.

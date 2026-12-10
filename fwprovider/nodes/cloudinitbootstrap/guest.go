@@ -179,7 +179,9 @@ func waitForGuestPowerOff(ctx context.Context, vm *vms.Client, timeout time.Dura
 		return fmt.Errorf("timed out after %s waiting for the guest to power off (last error: %w)", timeout, lastErr)
 	case pollCtx.Err() != nil:
 		return fmt.Errorf("timed out after %s waiting for the guest to power off. user_data must end by powering the "+
-			"guest off (cloud-init: power_state with mode: poweroff; cloudbase-init: a script that runs shutdown /s)", timeout)
+			"guest off (cloud-init: power_state with mode: poweroff; cloudbase-init: a script that runs shutdown /s). If "+
+			"an earlier apply reported \"Unable to Remove Seed ISO\", the VM was bootstrapped already and won't power off "+
+			"again: don't replace it, remove the seed ISO and start the VM by hand, then run untaint on this resource", timeout)
 	default:
 		return fmt.Errorf("unable to read the status of VM %d: %w", vm.VMID, err)
 	}

@@ -36,6 +36,8 @@ On create, the resource looks up the VM's node, builds the [NoCloud](https://doc
 
 Afterwards it waits up to 2 minutes for every network device to get an IPv4 address. If an address is still missing, or the agent doesn't report the network interfaces, creation only warns: `ipv4_addresses` is incomplete or empty, and later refreshes fill it in.
 
+With `wait_for = "poweroff"` the wait and the steps after it are different; see [Guests without the guest agent](#guests-without-the-guest-agent).
+
 The resource never overwrites or deletes a file it didn't upload. If `file_name` already exists on the datastore, creation fails. A custom `file_name` must be unique on the datastore across all configurations that bootstrap VMs there. The default name is unique per VM ID within one cluster; when several clusters share an ISO datastore, set `file_name` to a name unique across them, e.g. one that includes the cluster name.
 
 `node_name` records the node the VM was last seen on and follows migrations. If the cluster's resource list misses the VM (it can lag behind a VM created moments ago on another node), the VM's config is read on that node, and the VM counts as gone only when that read misses too.
