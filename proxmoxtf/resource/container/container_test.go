@@ -967,3 +967,33 @@ func TestHARestoreState(t *testing.T) {
 		})
 	}
 }
+
+// TestContainerUpdatePassthroughDevices verifies devices dropped from the configuration are deleted.
+func TestContainerUpdatePassthroughDevices(t *testing.T) {
+	t.Parallel()
+
+	dev := func(path string) any {
+		return map[string]any{
+			mkDevicePassthroughDenyWrite: false,
+			mkDevicePassthroughGID:       0,
+			mkDevicePassthroughMode:      dvDevicePassthroughMode,
+			mkDevicePassthroughPath:      path,
+			mkDevicePassthroughUID:       0,
+		}
+	}
+
+	// Removing the last device must delete it rather than send an update with no options.
+	devices, deletes := containerUpdatePassthroughDevices([]any{dev("/dev/net/tun")}, []any{})
+	assert.Empty(t, devices)
+	assert.Equal(t, []string{"dev0"}, deletes)
+
+	devices, deletes = containerUpdatePassthroughDevices([]any{dev("/dev/net/tun"), dev("/dev/fuse"), dev("/dev/kvm")}, []any{dev("/dev/fuse")})
+	require.Len(t, devices, 1)
+	assert.Equal(t, "/dev/fuse", devices["dev0"].Path)
+	assert.Equal(t, []string{"dev1", "dev2"}, deletes)
+
+	devices, deletes = containerUpdatePassthroughDevices([]any{dev("/dev/net/tun")}, []any{dev("/dev/net/tun"), dev("/dev/fuse")})
+	require.Len(t, devices, 2)
+	assert.Equal(t, "/dev/fuse", devices["dev1"].Path)
+	assert.Empty(t, deletes)
+}

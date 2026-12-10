@@ -236,6 +236,61 @@ func TestAccResourceContainer(t *testing.T) {
 					}),
 				),
 			},
+			{
+				// remove the only device passthrough entry
+				Config: te.RenderConfig(`
+				resource "proxmox_virtual_environment_container" "test_container" {
+					node_name = "{{.NodeName}}"
+					vm_id     = {{.TestContainerID}}
+					timeout_delete = {{ .TimeoutDelete }}
+					unprivileged = true
+					disk {
+						datastore_id = "{{.ContainerDatastoreID}}"
+						size         = 4
+						mount_options = []
+					}
+					mount_point {
+						volume = "{{.ContainerDatastoreID}}"
+						size   = "4G"
+						path   = "mnt/local"
+					}
+					description = <<-EOT
+						my
+						description
+						value
+					EOT
+					initialization {
+						hostname = "test"
+						ip_config {
+							ipv4 {
+								address = "172.16.10.10/15"
+								gateway = "172.16.0.1"
+							}
+						}
+					}
+					network_interface {
+						name = "vmbr0"
+					}
+					operating_system {
+						template_file_id = "local:vztmpl/{{.ImageFileName}}"
+						type             = "alpine"
+					}
+				}`, WithRootPAMAuth()),
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes(accTestContainerName, map[string]string{
+						"device_passthrough.#": "0",
+					}),
+					func(*terraform.State) error {
+						ct := te.NodeClient().Container(accTestContainerID)
+
+						ctInfo, err := ct.GetContainer(t.Context())
+						require.NoError(te.t, err, "failed to get container")
+						require.Empty(te.t, ctInfo.PassthroughDevices, "passthrough devices should have been removed")
+
+						return nil
+					},
+				),
+			},
 		},
 	})
 }
