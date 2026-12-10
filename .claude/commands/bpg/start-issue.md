@@ -23,7 +23,7 @@ finishes.
 Setup 1–6 (executed by this slash command):
 
 1. Get and validate issue number
-2. Verify the issue exists on GitHub; auto-create and continue if not
+2. Verify the issue exists on GitHub; auto-create and continue if not. Assign it to the current user
 3. Determine issue type (fix/feat) from labels
 4. Choose workspace (branch-in-place or `.claude/worktrees/`), pick branch base, create branch
 5. Create a session state file from template
@@ -130,6 +130,29 @@ AskUserQuestion(
 
 If "Pick a different issue", restart at Setup 1. If "Stop", exit cleanly. If "Continue",
 proceed and record the rationale (one line) in session state under `Closed-issue rationale:`.
+
+### Assign the issue
+
+An unassigned issue looks free to take, and a contributor may open a PR for it while the investigation is still
+running. Claim it before going further:
+
+```bash
+gh issue view "<ISSUE_NUM>" --json assignees -q '.assignees[].login'
+gh api user -q .login
+```
+
+- **No assignees:** run `gh issue edit "<ISSUE_NUM>" --add-assignee @me`.
+- **Already assigned to the current user:** nothing to do.
+- **Assigned to someone else:** do NOT reassign. Tell the user who holds it and ask whether to continue, pick a
+  different issue, or stop (same three options as the closed-issue check).
+
+Then check that nobody has opened a PR for it already:
+
+```bash
+gh pr list --state open --search "<ISSUE_NUM>" --json number,title,author -q '.[] | "#\(.number) @\(.author.login) \(.title)"'
+```
+
+If an open PR targets this issue, show it to the user and ask whether to continue before creating a branch.
 
 ### Issue does not exist — draft, create, and continue
 
@@ -552,6 +575,8 @@ complete until all of these are true:
 - [ ] Issue verified to exist on GitHub (or freshly created via the auto-continue path)
 - [ ] Closed-issue check passed (open issue, OR user explicitly chose to continue with rationale
       recorded)
+- [ ] Issue assigned to the current user (or user chose to continue on an issue someone else holds), and no
+      open PR already targets it (or user chose to continue anyway)
 - [ ] Issue type determined (fix/feat)
 - [ ] Workspace chosen (branch-in-place vs `.claude/worktrees/`)
 - [ ] Working tree clean (branch-in-place path) OR worktree created
