@@ -2137,6 +2137,15 @@
       "contributions": [
         "code"
       ]
+    },
+    {
+      "login": "yazouv",
+      "name": "Yazouv",
+      "avatar_url": "https://avatars.githubusercontent.com/u/74146898?v=4",
+      "profile": "https://github.com/yazouv",
+      "contributions": [
+        "doc"
+      ]
     }
   ],
   "contributorsPerLine": 7,
