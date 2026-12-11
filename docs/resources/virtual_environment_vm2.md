@@ -33,6 +33,7 @@ The attributes are also marked as optional to allow the practitioner to set (or 
 
 ### Optional
 
+- `agent` (Attributes) The QEMU guest agent configuration. (see [below for nested schema](#nestedatt--agent))
 - `cdrom` (Attributes Map) The CD-ROM configuration. The key is the interface of the CD-ROM, could be one of `ideN`, `sataN`, `scsiN`, where N is the index of the interface. Note that `q35` machine type only supports `ide0` and `ide2` of IDE interfaces. (see [below for nested schema](#nestedatt--cdrom))
 - `cpu` (Attributes) The CPU configuration. (see [below for nested schema](#nestedatt--cpu))
 - `delete_unreferenced_disks_on_destroy` (Boolean) Set to true to delete unreferenced disks on destroy (defaults to `true`).
@@ -46,6 +47,17 @@ The attributes are also marked as optional to allow the practitioner to set (or 
 - `template` (Boolean) Set to true to create a VM template.
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
 - `vga` (Attributes) Configure the VGA Hardware. If you want to use high resolution modes (>= 1280x1024x16) you may need to increase the vga memory option. Since QEMU 2.9 the default VGA display type is `std` for all OS types besides some Windows versions (XP and older) which use `cirrus`. The `qxl` option enables the SPICE display server. For win* OS you can select how many independent displays you want, Linux guests can add displays themself. You can also run without any graphic card, using a serial device as terminal. See the [Proxmox documentation](https://pve.proxmox.com/pve-docs/pve-admin-guide.html#qm_virtual_machines_settings) section 10.2.8 for more information and available configuration parameters. (see [below for nested schema](#nestedatt--vga))
+
+<a id="nestedatt--agent"></a>
+### Nested Schema for `agent`
+
+Optional:
+
+- `enabled` (Boolean) Whether the QEMU guest agent is enabled.
+- `freeze_fs` (Boolean) Whether filesystem freeze is enabled for backup operations.
+- `trim` (Boolean) Whether to enable fstrim after cloning.
+- `type` (String) The QEMU guest agent interface type.
+
 
 <a id="nestedatt--cdrom"></a>
 ### Nested Schema for `cdrom`
