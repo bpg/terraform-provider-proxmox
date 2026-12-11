@@ -235,6 +235,8 @@ The `mount_point.volume` attribute accepts three forms:
         - `servers` - (Optional) The list of DNS servers.
     - `entrypoint` - (Optional) Command to run as init, optionally with arguments. It may start with an absolute path, relative path, or a binary in `$PATH`.
     - `hostname` - (Optional) The hostname. Must be a valid DNS name.
+        Changing it updates the container in place; a running container is rebooted for the change to
+        take effect.
     - `ip_config` - (Optional) The IP configuration (one block per network
         device).
         - `ipv4` - (Optional) The IPv4 configuration.
