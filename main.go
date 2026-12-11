@@ -158,6 +158,9 @@ import (
 //go:generate cp ./build/docs-gen/resources/network_linux_bond.md ./docs/resources/
 //go:generate cp ./build/docs-gen/resources/virtual_environment_network_linux_bridge.md ./docs/resources/
 //go:generate cp ./build/docs-gen/resources/network_linux_bridge.md ./docs/resources/
+//go:generate cp ./build/docs-gen/resources/network_ovs_bond.md ./docs/resources/
+//go:generate cp ./build/docs-gen/resources/network_ovs_bridge.md ./docs/resources/
+//go:generate cp ./build/docs-gen/resources/network_ovs_intport.md ./docs/resources/
 //go:generate cp ./build/docs-gen/resources/virtual_environment_network_linux_vlan.md ./docs/resources/
 //go:generate cp ./build/docs-gen/resources/network_linux_vlan.md ./docs/resources/
 //go:generate cp ./build/docs-gen/resources/node_config.md ./docs/resources/
