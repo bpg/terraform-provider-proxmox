@@ -62,6 +62,12 @@ output "data_proxmox_acme_plugin" {
 }
 ```
 
+### ACME DNS `data_wo` requires a version counter
+
+The write-only `data_wo` argument on ACME DNS plugin resources must now be configured together with `data_wo_version`. Terraform cannot detect when a write-only value is removed; the version counter ensures removing both arguments plans an update that deletes the stored DNS data from Proxmox VE.
+
+**Action required:** Add `data_wo_version` to every ACME DNS plugin resource that uses `data_wo`. Use an integer such as `1`; increment it whenever the secret changes. Once configured, removing both `data_wo` and `data_wo_version` removes the DNS data from Proxmox VE.
+
 ## v0.125.0
 
 ### Disks of a running VM are moved without a shutdown
