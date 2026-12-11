@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.126.0](https://github.com/bpg/terraform-provider-proxmox/compare/v0.125.2...v0.126.0) (2026-12-11)
+
+
+### Features
+
+* **vm:** add poweroff wait mode to cloud-init bootstrap ([#3404](https://github.com/bpg/terraform-provider-proxmox/issues/3404)) ([ea2741e](https://github.com/bpg/terraform-provider-proxmox/commit/ea2741e33748c60f9cc7ea7f29a7cc054029fb92))
+
+
+### Bug Fixes
+
+* **docs:** replace dead ubuntu image urls in resource examples ([#3421](https://github.com/bpg/terraform-provider-proxmox/issues/3421)) ([bf03c1a](https://github.com/bpg/terraform-provider-proxmox/commit/bf03c1a7ee05e7af23b3afdae2d7e36cebd189ab))
+* **file:** stop retrying content list on a disabled datastore ([#3419](https://github.com/bpg/terraform-provider-proxmox/issues/3419)) ([d18b019](https://github.com/bpg/terraform-provider-proxmox/commit/d18b0198b9351c3f5b44b2b11426283a19b2816f))
+* **network:** keep autostart = false on linux vlan ([#3418](https://github.com/bpg/terraform-provider-proxmox/issues/3418)) ([31672e4](https://github.com/bpg/terraform-provider-proxmox/commit/31672e4f327ae7509212774977162e1557a4784c))
+* **sdn:** update subnet in place instead of replacing it ([#3412](https://github.com/bpg/terraform-provider-proxmox/issues/3412)) ([0e90d2e](https://github.com/bpg/terraform-provider-proxmox/commit/0e90d2e34655dcc08a5087447693e8c0e43beb77))
+
+
+### Miscellaneous
+
+* **ci:** remove project automation workflow ([#3415](https://github.com/bpg/terraform-provider-proxmox/issues/3415)) ([7c71eef](https://github.com/bpg/terraform-provider-proxmox/commit/7c71eef5ef951991bca2c35b484cd5c077151eb4))
+* **ci:** update crazy-max/ghaction-import-gpg action (v7.0.0 → v7.1.0) ([#3416](https://github.com/bpg/terraform-provider-proxmox/issues/3416)) ([3edbafc](https://github.com/bpg/terraform-provider-proxmox/commit/3edbafc33e4f3cc6e58ab2eaf81fd85f130dc20e))
+* **ci:** update googleapis/release-please-action digest (21a2b05 → 668c1de) ([#3425](https://github.com/bpg/terraform-provider-proxmox/issues/3425)) ([26994a5](https://github.com/bpg/terraform-provider-proxmox/commit/26994a50ec30be2dbfc398aa0445fc683ccf88e5))
+* **ci:** update googleapis/release-please-action digest (45996ed → 21a2b05) ([#3407](https://github.com/bpg/terraform-provider-proxmox/issues/3407)) ([b235156](https://github.com/bpg/terraform-provider-proxmox/commit/b23515617458c56e89b3c6699a39ca30750c1e4d))
+* **deps:** update golangci/golangci-lint (v2.15.0 → v2.16.0) ([#3426](https://github.com/bpg/terraform-provider-proxmox/issues/3426)) ([4f4faf9](https://github.com/bpg/terraform-provider-proxmox/commit/4f4faf9c379b6ee69e90dd28e32abf504f4abe23))
+* **deps:** update image golang (1.27.4 → 1.27.5) ([#3408](https://github.com/bpg/terraform-provider-proxmox/issues/3408)) ([8b2f3e4](https://github.com/bpg/terraform-provider-proxmox/commit/8b2f3e4045b15d204f2b0ae07821cfdce1ca7629))
+* **deps:** update module github.com/brianvoe/gofakeit/v7 (v7.18.11 → v7.18.12) ([#3409](https://github.com/bpg/terraform-provider-proxmox/issues/3409)) ([6c10a31](https://github.com/bpg/terraform-provider-proxmox/commit/6c10a31901b7c25cbedcee5cbfc1c8988bc5a14d))
+* **deps:** update module github.com/diskfs/go-diskfs (v1.9.4 → v1.9.5) ([#3410](https://github.com/bpg/terraform-provider-proxmox/issues/3410)) ([ce4737a](https://github.com/bpg/terraform-provider-proxmox/commit/ce4737aca8f8b3a30a0d0721714c5aa7117a4b5a))
+* **deps:** update module golang.org/x/crypto (v0.60.0 → v0.61.0) ([#3427](https://github.com/bpg/terraform-provider-proxmox/issues/3427)) ([6fa5174](https://github.com/bpg/terraform-provider-proxmox/commit/6fa51740cff6d0cde98e32ccd3ad521e05b400b0))
+* **deps:** update module golang.org/x/net (v0.63.0 → v0.64.0) ([#3417](https://github.com/bpg/terraform-provider-proxmox/issues/3417)) ([73cc3e9](https://github.com/bpg/terraform-provider-proxmox/commit/73cc3e9139e39ed52013f59563f4749cf3126a40))
+* **deps:** update module golang.org/x/net (v0.64.0 → v0.65.0) ([#3428](https://github.com/bpg/terraform-provider-proxmox/issues/3428)) ([6203bb5](https://github.com/bpg/terraform-provider-proxmox/commit/6203bb51abbc3847f26738a6c019f75d06ecaab3))
+* **docs:** cover proxmox_cloudinit_bootstrap in the cloud-init guide ([#3423](https://github.com/bpg/terraform-provider-proxmox/issues/3423)) ([6c27190](https://github.com/bpg/terraform-provider-proxmox/commit/6c271906509a37f5e67095c567d9f2ef1575c7b6))
+
 ## [0.125.2](https://github.com/bpg/terraform-provider-proxmox/compare/v0.125.1...v0.125.2) (2026-12-08)
 
 
