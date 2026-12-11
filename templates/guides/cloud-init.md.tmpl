@@ -8,6 +8,15 @@ description: |-
 
 # Configure a VM with Cloud-Init
 
+There are three ways to give a VM a cloud-init configuration:
+
+|                                     | Native `initialization` | Custom snippets                                    | `proxmox_cloudinit_bootstrap`                            |
+| ----------------------------------- | ----------------------- | -------------------------------------------------- | -------------------------------------------------------- |
+| Needs SSH and a snippets datastore  | No                      | Yes                                                | No                                                       |
+| Leaves a drive or file on the node  | Yes, a cloud-init drive | Yes, a cloud-init drive and the snippet files      | No, the seed ISO is removed after a successful bootstrap |
+| Waits for cloud-init to finish      | No                      | No                                                 | Yes                                                      |
+| Can be changed after the first boot | Yes                     | Yes, but a new `user_data_file_id` replaces the VM | No, replace the VM instead                               |
+
 ## Native Proxmox Cloud-Init Support
 
 Proxmox supports cloud-init natively, so you can use the `initialization` block to configure your VM:
@@ -60,3 +69,19 @@ resource "proxmox_virtual_environment_vm" "ubuntu_vm" {
   # ...
 }
 ```
+
+## Bootstrap Once with `proxmox_cloudinit_bootstrap`
+
+Use `proxmox_cloudinit_bootstrap` when cloud-init only needs to run once, on the VM's first boot, and you don't want to give the provider SSH access to the node, enable snippets, or keep a cloud-init drive on the VM. The resource uploads a temporary NoCloud seed ISO through the API, starts the VM, waits for cloud-init to finish, and then removes the ISO, so the VM can be migrated freely.
+
+Its main constraints:
+
+- Create the VM with `started = false`, and add `lifecycle { ignore_changes = [started] }`: the resource starts the VM itself, and without `ignore_changes` the next apply stops it again.
+- Enable the guest agent (`agent { enabled = true }`) and install `qemu-guest-agent` in the guest, for example from the same `user_data`. The resource reads the cloud-init result through it.
+- Use it for Linux guests with cloud-init only. RHEL-family images need a few extra lines in `user_data`.
+- Don't add an `initialization` block to the VM.
+- The seed is applied once. Changing `user_data` or the other seed content later fails the apply: replace the VM to bootstrap it again.
+
+{{ codefile "terraform" "examples/guides/cloud-init/bootstrap/main.tf" }}
+
+See the [`proxmox_cloudinit_bootstrap` resource](../resources/cloudinit_bootstrap.md) for the full requirements, how it works, RHEL-family guests, recovering from a failed bootstrap, and security.
