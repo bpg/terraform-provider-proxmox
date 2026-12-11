@@ -51,6 +51,7 @@ type nodeFirewallOptionsModel struct {
 	NFTables                         types.Bool   `tfsdk:"nftables"`
 	NoSMURFs                         types.Bool   `tfsdk:"nosmurfs"`
 	SMURFLogLevel                    types.String `tfsdk:"smurf_log_level"`
+	TCPFlags                         types.Bool   `tfsdk:"tcpflags"`
 	TCPFlagsLogLevel                 types.String `tfsdk:"tcp_flags_log_level"`
 }
 
@@ -68,6 +69,7 @@ func (m *nodeFirewallOptionsModel) toOptionsRequestBody() *nodefirewall.OptionsP
 	body.NFTables = proxmoxtypes.CustomBoolPtr(m.NFTables.ValueBoolPointer())
 	body.NoSMURFs = proxmoxtypes.CustomBoolPtr(m.NoSMURFs.ValueBoolPointer())
 	body.SMURFLogLevel = m.SMURFLogLevel.ValueStringPointer()
+	body.TCPFlags = attribute.CustomBoolPtrFromValue(m.TCPFlags)
 	body.TCPFlagsLogLevel = m.TCPFlagsLogLevel.ValueStringPointer()
 
 	return body
@@ -85,6 +87,7 @@ func (m *nodeFirewallOptionsModel) importFromOptionsAPI(opts *nodefirewall.Optio
 	m.NFTables = types.BoolPointerValue(opts.NFTables.PointerBool())
 	m.NoSMURFs = types.BoolPointerValue(opts.NoSMURFs.PointerBool())
 	m.SMURFLogLevel = types.StringPointerValue(opts.SMURFLogLevel)
+	m.TCPFlags = attribute.BoolValueFromCustomBoolPtr(opts.TCPFlags)
 	m.TCPFlagsLogLevel = types.StringPointerValue(opts.TCPFlagsLogLevel)
 }
 
@@ -228,11 +231,17 @@ func (r *nodeFirewallOptionsResource) Schema(
 				},
 				Default: stringdefault.StaticString("nolog"),
 			},
+			"tcpflags": schema.BoolAttribute{
+				Description: "Filter illegal combinations of TCP flags (defaults to `false`).",
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(false),
+			},
 			"tcp_flags_log_level": schema.StringAttribute{
-				Description: "Log level for illegal tcp flags filter.",
+				Description: "Log level for illegal tcp flags filter. Has no effect unless `tcpflags` is `true`.",
 				MarkdownDescription: "Log level for illegal tcp flags filter. Must be one of: " +
 					"`emerg`, `alert`, `crit`, `err`, `warning`, `notice`, `info`, `debug`, `nolog` " +
-					"(defaults to `nolog`).",
+					"(defaults to `nolog`). Has no effect unless `tcpflags` is `true`.",
 				Optional: true,
 				Computed: true,
 				Validators: []validator.String{
@@ -408,7 +417,7 @@ func (r *nodeFirewallOptionsResource) Delete(
 	toDelete := []string{
 		"enable", "log_level_in", "log_level_out", "log_level_forward",
 		"ndp", "nf_conntrack_allow_invalid", "nf_conntrack_max", "nf_conntrack_tcp_timeout_established", "nftables",
-		"nosmurfs", "smurf_log_level", "tcp_flags_log_level",
+		"nosmurfs", "smurf_log_level", "tcpflags", "tcp_flags_log_level",
 	}
 
 	body := &nodefirewall.OptionsPutRequestBody{
