@@ -258,6 +258,7 @@ Update:
 - [ ] Parameter presence verified (if specified)
 - [ ] Findings presented to user
 - [ ] Session state updated with API verification results
+
 </success_criteria>
 
 <tips>

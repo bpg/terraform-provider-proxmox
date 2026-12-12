@@ -5,7 +5,7 @@
 We release patches for security vulnerabilities for the following versions:
 
 | Version                           | Supported          |
-|-----------------------------------|--------------------|
+| --------------------------------- | ------------------ |
 | Latest release                    | :white_check_mark: |
 | Previous minor release            | :white_check_mark: |
 | Older than previous minor release | :x:                |

@@ -42,19 +42,21 @@ Focus on these categories:
 
 Report only **high-confidence findings**. For each issue:
 
-```
+```text
 [SEVERITY] file:line — description
   Context: <the problematic code snippet>
   Fix: <specific recommendation>
 ```
 
 Severity levels:
+
 - **CRITICAL** — Credential leak, command injection, or auth bypass
 - **WARNING** — Missing `Sensitive: true`, insecure defaults, weak validation
 
 If no issues found, report: "No security issues detected in the current changes."
 
 Do NOT report:
+
 - Stylistic issues
 - Performance concerns
 - Issues in unchanged code (unless a new change makes existing code vulnerable)
