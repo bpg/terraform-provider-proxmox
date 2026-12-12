@@ -57,6 +57,8 @@ resource "proxmox_virtual_environment_role" "operations_monitoring" {
 - `password` - (Optional) The user's password. Required for PVE or PAM realms.
 - `user_id` - (Required) The user identifier.
 
+-> This resource has no write-only (`password_wo`) counterpart: the password is a plain, `Sensitive` attribute, so it is stored in Terraform state. Keep state encrypted and access-controlled. The provider does not yet expose write-only arguments on this resource (`proxmox_acme_dns_plugin` and `proxmox_realm_openid` are the resources that support them).
+
 ## Attribute Reference
 
 There are no additional attributes available for this resource.

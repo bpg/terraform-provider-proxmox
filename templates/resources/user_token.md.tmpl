@@ -18,6 +18,9 @@ description: |-
 {{- end }}
 
 {{ .SchemaMarkdown | trimspace }}
+
+-> The token secret is returned once, in the read-only `value` attribute, and cannot be retrieved again after creation or at import. This resource has no write-only arguments; treat state as a secret, or read the secret with `terraform output` and store it in a secret manager.
+
 {{- if .HasImport }}
 
 ## Import

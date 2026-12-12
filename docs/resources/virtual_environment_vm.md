@@ -179,7 +179,10 @@ output "ubuntu_vm_public_key" {
     - `interface` - (Optional) A hardware interface to connect CD-ROM drive to (defaults to `ide3`).
       Must be one of `ideN`, `sataN`, `scsiN`, where N is the index of the interface.
       Note that the `q35` machine type only supports `ide0` and `ide2` of the IDE interfaces.
-- `clone` - (Optional) The cloning configuration.
+- `clone` - (Optional) The cloning configuration. All attributes of this block are
+    applied at creation only — changing any of them forces the VM to be replaced. On a VM
+    adopted with `terraform import`, pin the block and add `lifecycle { ignore_changes = [clone] }`
+    to prevent drift on it from forcing replacement.
     - `datastore_id` - (Optional) The identifier for the target datastore.
     - `node_name` - (Optional) The name of the source node (leave blank, if
         equal to the `node_name` argument).
@@ -370,6 +373,7 @@ output "ubuntu_vm_public_key" {
     - `usb3` - (Optional) Makes the USB device a USB3 device for the VM
         (defaults to `false`).
 - `initialization` - (Optional) The cloud-init configuration. To pass a full cloud-config without SSH or snippets, see [`proxmox_cloudinit_bootstrap`](cloudinit_bootstrap.md).
+    -> There is no `hostname` attribute in this block. A VM's hostname comes from the guest's cloud-init configuration: set it in the `user_account` block, or in a custom config passed through `user_data_file_id` or `meta_data_file_id` (the metadata file uses `local-hostname`). See [Cloud-Init guide](../guides/cloud-init.md#custom-cloud-init-configuration) for both approaches.
     - `datastore_id` - (Optional) The identifier for the datastore to create the
         cloud-init disk in (defaults to `local-lvm`).
     - `interface` - (Optional) The hardware interface to connect the cloud-init
@@ -406,7 +410,7 @@ output "ubuntu_vm_public_key" {
     - `user_account` - (Optional) The user account configuration (conflicts
         with `user_data_file_id`).
         - `keys` - (Optional) The SSH keys.
-        - `password` - (Optional) The SSH password.
+        - `password` - (Optional) The SSH password, stored in Terraform state. This resource has no write-only counterpart; keep state encrypted and access-controlled. To keep the password out of state entirely, pass a full cloud-config through `user_data_file_id` or `meta_data_file_id` and consume the secret from a secret manager in the guest instead.
         - `username` - (Optional) The SSH username.
     - `network_data_file_id` - (Optional) The identifier for a file containing
         network configuration data passed to the VM via cloud-init (conflicts
@@ -776,6 +780,8 @@ target node. If you need certain disks to be on specific datastores, set
 the `datastore_id` argument of the disks in the `disks` block to move the disks
 to the correct datastore after the cloning and migrating succeeded.
 
+The `clone` block is immutable: every attribute in it is applied at creation only, and changing any of them forces the VM to be replaced. When you adopt an existing guest with `terraform import`, the imported configuration has no `clone` block; adding one to match the import and then changing any of its values triggers a replacement. To keep the imported VM, pin the block and add `lifecycle { ignore_changes = [clone] }`.
+
 ## Example: Attached disks
 
 In this example VM `data_vm` holds two data disks, and is not used as an actual VM,
@@ -912,6 +918,8 @@ The provider automatically detects VM pool membership using a two-step process:
 2. **Fallback Detection**: If no pool is found, queries all available pools to determine membership
 
 This ensures accurate state management and drift detection when VMs are moved between pools outside of Terraform.
+
+Changing `pool_id` moves the VM between pools in place. It does not force recreation, and the VM keeps its identity and disks.
 
 ### Best Practices
 
