@@ -62,10 +62,10 @@ def5678 test(vm): add acceptance test for issue
 
 > Track explicit decisions made by the user to avoid re-asking.
 
-| Decision | User Choice | Date |
-| -------- | ----------- | ---- |
-| Which provider to modify? | Framework only | YYYY-MM-DD |
-| Test approach? | Unit + acceptance | YYYY-MM-DD |
+| Decision                  | User Choice       | Date       |
+| ------------------------- | ----------------- | ---------- |
+| Which provider to modify? | Framework only    | YYYY-MM-DD |
+| Test approach?            | Unit + acceptance | YYYY-MM-DD |
 
 ---
 
@@ -73,11 +73,11 @@ def5678 test(vm): add acceptance test for issue
 
 > Track assumptions the agent made. Mark as confirmed/rejected when verified.
 
-| Assumption | Status | Notes |
-| ---------- | ------ | ----- |
-| Clone operation uses POST /api2/json/nodes/{node}/qemu/{vmid}/clone | Unverified | Need mitmproxy |
-| Timeout is in seconds | Confirmed | Verified in API docs |
-| SDK provider needs same fix | Rejected | User said Framework only |
+| Assumption                                                          | Status     | Notes                    |
+| ------------------------------------------------------------------- | ---------- | ------------------------ |
+| Clone operation uses POST /api2/json/nodes/{node}/qemu/{vmid}/clone | Unverified | Need mitmproxy           |
+| Timeout is in seconds                                               | Confirmed  | Verified in API docs     |
+| SDK provider needs same fix                                         | Rejected   | User said Framework only |
 
 ---
 
@@ -98,8 +98,8 @@ def5678 test(vm): add acceptance test for issue
 
 ### Files Modified
 
-| File | Lines | Purpose |
-| ---- | ----- | ------- |
+| File              | Lines   | Purpose             |
+| ----------------- | ------- | ------------------- |
 | `path/to/file.go` | 100-150 | [Brief description] |
 
 ### Key Code Locations
@@ -113,9 +113,9 @@ package/
 
 ### API Endpoints Used
 
-| Endpoint | Method | Purpose |
-| -------- | ------ | ------- |
-| `/api2/json/nodes/{node}/qemu/{vmid}` | GET | Fetch VM config |
+| Endpoint                              | Method | Purpose         |
+| ------------------------------------- | ------ | --------------- |
+| `/api2/json/nodes/{node}/qemu/{vmid}` | GET    | Fetch VM config |
 
 ---
 
@@ -140,10 +140,10 @@ func (r *Resource) Create(ctx context.Context, ...) {
 
 ### Related Code Locations
 
-| What | File | Line | Notes |
-| ---- | ---- | ---- | ----- |
-| Similar feature | `fwprovider/nodes/vm/clone.go` | 200 | Uses same pattern |
-| Validation logic | `fwprovider/validators/timeout.go` | 50 | Reuse this |
+| What             | File                               | Line | Notes             |
+| ---------------- | ---------------------------------- | ---- | ----------------- |
+| Similar feature  | `fwprovider/nodes/vm/clone.go`     | 200  | Uses same pattern |
+| Validation logic | `fwprovider/validators/timeout.go` | 50   | Reuse this        |
 
 ---
 
@@ -168,10 +168,10 @@ POST /api2/json/path             OK
 
 > For debugging: track what was tried and results.
 
-| Hypothesis | Test | Result |
-| ---------- | ---- | ------ |
-| Timeout not being sent | Checked mitmproxy log | Wrong - Timeout IS sent |
-| Wrong parameter name | Compared with API docs | Correct - Should be `timeout` not `wait` |
+| Hypothesis             | Test                   | Result                                   |
+| ---------------------- | ---------------------- | ---------------------------------------- |
+| Timeout not being sent | Checked mitmproxy log  | Wrong - Timeout IS sent                  |
+| Wrong parameter name   | Compared with API docs | Correct - Should be `timeout` not `wait` |
 
 ---
 

@@ -38,7 +38,7 @@ pkill -f mitmdump
 ### Flow Detail Levels
 
 | Level | Output                                                        |
-|-------|---------------------------------------------------------------|
+| ----- | ------------------------------------------------------------- |
 | 0     | No output (quiet)                                             |
 | 1     | Shortened URL + status code (default)                         |
 | 2     | **Full URL + headers** (recommended - shows query parameters) |

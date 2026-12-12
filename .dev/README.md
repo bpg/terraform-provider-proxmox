@@ -272,11 +272,11 @@ When the agent's context fills up during long work:
 
 The skills share state through files:
 
-| File | Written By | Read By |
-| ---- | ---------- | ------- |
+| File                            | Written By                            | Read By                                        |
+| ------------------------------- | ------------------------------------- | ---------------------------------------------- |
 | `.dev/{issue}_SESSION_STATE.md` | `/bpg:start-issue`, all skills update | `/bpg:resume`, `/bpg:ready`, `/bpg:prepare-pr` |
-| `/tmp/testacc.log` | `/bpg:ready`, `/bpg:debug-api` | `/bpg:prepare-pr`, `/bpg:resume` |
-| `/tmp/api_debug.log` | `/bpg:debug-api` | `/bpg:prepare-pr`, `/bpg:resume` |
+| `/tmp/testacc.log`              | `/bpg:ready`, `/bpg:debug-api`        | `/bpg:prepare-pr`, `/bpg:resume`               |
+| `/tmp/api_debug.log`            | `/bpg:debug-api`                      | `/bpg:prepare-pr`, `/bpg:resume`               |
 
 This allows:
 

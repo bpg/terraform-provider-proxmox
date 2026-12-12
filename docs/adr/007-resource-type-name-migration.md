@@ -29,7 +29,7 @@ For `pve_*` resources to auto-resolve, users would need to declare `pve = { sour
 ### Summary of Options
 
 | Prefix                                      | Auto-resolves? | Single provider config?     | Breaking change? |
-|---------------------------------------------|----------------|-----------------------------|------------------|
+| ------------------------------------------- | -------------- | --------------------------- | ---------------- |
 | `proxmox_virtual_environment_` (status quo) | Yes            | Yes                         | No               |
 | `proxmox_`                                  | Yes            | Yes                         | Yes (v1.0)       |
 | `pve_`                                      | No             | No (needs `pve` local name) | Yes + UX cost    |
@@ -107,9 +107,9 @@ This ADR covers **resource type name prefix migration only**. It does not cover 
 
 This ADR supersedes the resource type name convention in [ADR-003](003-resource-file-organization.md):
 
-| Element             | Old Convention                                 | New Convention            |
-|---------------------|------------------------------------------------|---------------------------|
-| Resource type names | `proxmox_virtual_environment_{domain}_{name}`  | `proxmox_{domain}_{name}` |
+| Element             | Old Convention                                | New Convention            |
+| ------------------- | --------------------------------------------- | ------------------------- |
+| Resource type names | `proxmox_virtual_environment_{domain}_{name}` | `proxmox_{domain}_{name}` |
 
 New resources **must** use the `proxmox_` prefix. Existing resources retain their current names until Phase 2.
 

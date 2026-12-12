@@ -72,13 +72,13 @@ git log origin/main --oneline --grep="${ISSUE_NUM}" --limit 5 2>/dev/null
 
 Determine the work status:
 
-| Remote State | Status |
-|---|---|
-| PR merged | "Merged" |
-| PR open, approved | "PR Approved" |
-| PR open, not reviewed | "PR Created" |
+| Remote State                           | Status         |
+| -------------------------------------- | -------------- |
+| PR merged                              | "Merged"       |
+| PR open, approved                      | "PR Approved"  |
+| PR open, not reviewed                  | "PR Created"   |
 | No PR found, changes committed locally | "Ready for PR" |
-| No PR found, changes uncommitted | "In Progress" |
+| No PR found, changes uncommitted       | "In Progress"  |
 
 Store this status — it determines the `Status:` field in the session state and the summary.
 
@@ -113,11 +113,13 @@ Then read any memory files that might overlap with the session's learnings to av
 ### Write or update memory files
 
 For new files:
+
 - Use descriptive kebab-case names
 - Keep focused — one topic per file
 - Write for a future agent who has no context
 
 For updates to existing files:
+
 - Add new sections or bullet points
 - Don't rewrite what's already there unless it's wrong
 
@@ -210,7 +212,7 @@ Switched to: main
 - [ ] All `.dev/{issue}_*` files moved to `.dev/archive/`
 - [ ] Switched to `main` branch
 - [ ] Summary presented to user
-</success_criteria>
+      </success_criteria>
 
 <tips>
 - Don't over-persist. If a learning is already in CLAUDE.md or an existing memory, skip it.

@@ -16,4 +16,4 @@ Use [CLAUDE.md](CLAUDE.md) as the primary reference — it contains all project 
 
 ---
 
-*For human contributors, see [CONTRIBUTING.md](CONTRIBUTING.md).*
+_For human contributors, see [CONTRIBUTING.md](CONTRIBUTING.md)._
