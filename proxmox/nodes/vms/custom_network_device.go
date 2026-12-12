@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/bpg/terraform-provider-proxmox/proxmox/helpers/ptr"
@@ -29,7 +28,7 @@ type CustomNetworkDevice struct {
 	Queues     *int              `json:"queues,omitempty"    url:"queues,omitempty"`
 	RateLimit  *float64          `json:"rate,omitempty"      url:"rate,omitempty"`
 	Tag        *int              `json:"tag,omitempty"       url:"tag,omitempty"`
-	Trunks     []int             `json:"trunks,omitempty"    url:"trunks,omitempty"`
+	Trunks     []string          `json:"trunks,omitempty"    url:"trunks,omitempty"`
 }
 
 // CustomNetworkDevices handles QEMU network device parameters.
@@ -85,13 +84,7 @@ func (r *CustomNetworkDevice) EncodeValues(key string, v *url.Values) error {
 	}
 
 	if len(r.Trunks) > 0 {
-		trunks := make([]string, len(r.Trunks))
-
-		for i, v := range r.Trunks {
-			trunks[i] = strconv.Itoa(v)
-		}
-
-		values = append(values, fmt.Sprintf("trunks=%s", strings.Join(trunks, ";")))
+		values = append(values, fmt.Sprintf("trunks=%s", strings.Join(r.Trunks, ";")))
 	}
 
 	v.Add(key, strings.Join(values, ","))
@@ -156,17 +149,7 @@ func (r *CustomNetworkDevice) UnmarshalJSON(b []byte) error {
 					return err
 				}
 			case "trunks":
-				trunks := strings.Split(v[1], ";")
-				r.Trunks = make([]int, len(trunks))
-
-				for i, trunk := range trunks {
-					iv, err := strconv.Atoi(trunk)
-					if err != nil {
-						return fmt.Errorf("failed to parse trunk %d: %w", i, err)
-					}
-
-					r.Trunks[i] = iv
-				}
+				r.Trunks = strings.Split(v[1], ";")
 			default:
 				r.MACAddress = &v[1]
 				r.Model = v[0]

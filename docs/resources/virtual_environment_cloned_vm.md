@@ -395,7 +395,7 @@ Optional:
 - `queues` (Number) Number of multiqueue NIC queues.
 - `rate_limit` (Number) Rate limit (MB/s).
 - `tag` (Number) VLAN tag.
-- `trunks` (Set of Number) Trunk VLAN IDs.
+- `trunks` (Set of String) Trunk VLAN IDs or ranges of VLAN IDs (e.g., `10`, `20-30`).
 
 
 <a id="nestedatt--rng"></a>
