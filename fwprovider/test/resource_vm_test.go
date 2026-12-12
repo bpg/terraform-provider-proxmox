@@ -2303,6 +2303,38 @@ func TestAccResourceVMNetwork(t *testing.T) {
 				),
 			},
 		}},
+		{"network device trunk ranges", []resource.TestStep{
+			{
+				Config: te.RenderConfig(`
+				resource "proxmox_virtual_environment_vm" "test_vm" {
+					node_name = "{{.NodeName}}"
+					started   = false
+
+					network_device {
+						bridge = "vmbr0"
+						trunks = "1-4094"
+					}
+				}`),
+				Check: ResourceAttributes("proxmox_virtual_environment_vm.test_vm", map[string]string{
+					"network_device.0.trunks": "1-4094",
+				}),
+			},
+			{
+				Config: te.RenderConfig(`
+				resource "proxmox_virtual_environment_vm" "test_vm" {
+					node_name = "{{.NodeName}}"
+					started   = false
+
+					network_device {
+						bridge = "vmbr0"
+						trunks = "10;20-30;100-200"
+					}
+				}`),
+				Check: ResourceAttributes("proxmox_virtual_environment_vm.test_vm", map[string]string{
+					"network_device.0.trunks": "10;20-30;100-200",
+				}),
+			},
+		}},
 		{"multiple network devices removal", []resource.TestStep{
 			{
 				Config: te.RenderConfig(`
