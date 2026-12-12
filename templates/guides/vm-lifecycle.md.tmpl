@@ -51,6 +51,41 @@ With `reboot_after_update = false`, there are two outcomes:
 
 -> **Tip:** Run `terraform plan` after changing VM attributes. The plan output will indicate whether a change triggers an in-place update or forces replacement.
 
+### Changes that force recreation
+
+Most VM attributes are updated in place. These changes destroy and recreate the VM instead:
+
+| Change | Behavior |
+| ------ | -------- |
+| `clone` block (any attribute) | Force replacement — the whole `clone` block is immutable after creation |
+| `vm_id` | Force replacement |
+| `node_name` | Force replacement, unless `migrate = true` moves the VM instead |
+| `efi_disk.type`, `tpm_state.version`, disk shrink | Force replacement |
+| `template` | `false -> true` converts in place; `true -> false` is unsupported |
+| `amd_sev` | Adding or removing the block forces replacement; modifying it reboots the VM |
+| `pool_id` | Applied in place — the VM is moved between pools without recreation (see [Pool Management](../resources/virtual_environment_vm.md#pool-management)) |
+
+A VM imported from an existing guest has no `clone` block in its configuration, so once you add one to match the import, a later change to any of its values forces replacement. To keep the imported VM, pin the block and ignore future changes:
+
+```terraform
+resource "proxmox_virtual_environment_vm" "imported" {
+  name      = "imported-vm"
+  node_name = var.virtual_environment_node_name
+
+  clone {
+    vm_id = 100
+  }
+
+  lifecycle {
+    # The clone block is only meaningful at creation; without this,
+    # any drift on it forces the imported VM to be replaced.
+    ignore_changes = [clone]
+  }
+}
+```
+
+-> **Tip:** `ignore_changes` on a nested block such as `clone` drops that block from every subsequent plan and apply. Use it when the block is fixed at creation and the VM must not be replaced — for example, a VM adopted with `terraform import`.
+
 ## Destroying a VM
 
 Three attributes control what happens when Terraform destroys a VM:
@@ -79,5 +114,7 @@ For the `cloned_vm` resource, see the [Clone VM guide](clone-vm.md) and the [Cho
 | Prevent auto-reboot | `reboot_after_update = false` |
 | Force-stop on destroy | `stop_on_destroy = true` |
 | Keep unmanaged disks | `delete_unreferenced_disks_on_destroy = false` |
+| Move a VM between pools | Change `pool_id` — applied in place |
+| Keep an imported VM | Pin the `clone` block and set `lifecycle { ignore_changes = [clone] }` |
 
 Full example is available in the [examples/guides/vm-lifecycle](https://github.com/bpg/terraform-provider-proxmox/tree/main/examples/guides/vm-lifecycle) directory.

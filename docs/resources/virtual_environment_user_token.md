@@ -52,6 +52,8 @@ resource "proxmox_virtual_environment_user_token" "user_token" {
 - `id` (String) Unique token identifier with format `<user_id>!<token_name>`.
 - `value` (String, Sensitive) API token value used for authentication. It is populated only when creating a new token, and can't be retrieved at import.
 
+-> The token secret is returned once, in the read-only `value` attribute, and cannot be retrieved again after creation or at import. This resource has no write-only arguments; treat state as a secret, or read the secret with `terraform output` and store it in a secret manager.
+
 ## Import
 
 Import is supported using the following syntax:

@@ -397,7 +397,7 @@ The `mount_point.volume` attribute accepts three forms:
     When `wait_for_ip` is not specified or both `ipv4` and `ipv6` are `false`, the provider waits for any valid global unicast address (IPv4 or IPv6). In dual-stack networks where DHCPv6 responds faster, this may result in only IPv6 addresses being available. Set `ipv4 = true` to ensure IPv4 address availability.
 
     `cidrs` and `interfaces` are combined per address (an address must match both). They only decide when waiting stops; `ipv4` and `ipv6` are not filtered. When the block is set, create and any update that starts or reboots the container wait for up to `timeout`. Every refresh also waits, for up to 10 seconds, and if no address qualifies, `ipv4` and `ipv6` are left empty.
-- `vm_id` - (Optional) The container identifier
+- `vm_id` - (Optional) The container identifier. Changing it forces the container to be replaced — the plan shows a destroy and create, not an in-place update. A change that only corrects a stored value to the container's real ID (for example the legacy `-1`) is applied in place.
 - `features` - (Optional) The container feature flags. Changing flags (except nesting) is only allowed for `root@pam` authenticated user.
     - `nesting` - (Optional) Whether the container is nested (defaults to `false`)
     - `fuse` - (Optional) Whether the container supports FUSE mounts (defaults to `false`)
@@ -455,6 +455,30 @@ on the target node, then start the container to recover.
 Migration behavior for `device_passthrough` devices has not been verified. A device passed through to a
 container is node-local, so the same device should be expected to need to exist on the target node, but
 this has not been tested — do not assume it behaves like a `shared` bind mount.
+
+## Container updates and restarts
+
+Unlike `proxmox_virtual_environment_vm`, this resource has no `reboot_after_update` attribute.
+The provider restarts or reboots a running container itself when an update needs it; there is no
+switch to keep the container online, and no warning-only outcome.
+
+| Change | Behavior on a running container |
+| ------ | ------------------------------- |
+| `cpu` (`cores`, `architecture`, `units`, ...) | Applied in place — no restart |
+| `network_interface` (including `firewall`) | Restarted |
+| `initialization.hostname` | Restarted |
+| `console`, `dns`, `entrypoint`, `environment_variables` | Restarted |
+| `features`, `device_passthrough`, `idmap`, `operating_system.type` | Restarted |
+| `mount_point` | Restarted; removing or inserting a block before existing ones recreates the container (see `mount_point` above) |
+| `disk.size` (increase), `disk.acl`, `disk.quota`, `disk.replicate` | Resized or applied in place — no restart |
+| `disk.mount_options` | Restarted |
+| `disk.size` (decrease) | **Error** — volumes can only grow |
+| `template`, `vm_id`, `pool_id` | Force replacement |
+
+Changes that would not need a restart on their own, such as `tags` or `description`, are applied without
+restarting the container.
+
+-> **Tip:** Run `terraform plan` after changing container attributes. The plan output indicates whether a change is applied in place or forces replacement.
 
 ## Attribute Reference
 
