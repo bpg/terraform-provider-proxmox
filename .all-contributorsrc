@@ -2146,6 +2146,15 @@
       "contributions": [
         "doc"
       ]
+    },
+    {
+      "login": "joshazmy",
+      "name": "Joshua Azmy",
+      "avatar_url": "https://avatars.githubusercontent.com/u/202548906?v=4",
+      "profile": "https://joshazmy.me",
+      "contributions": [
+        "code"
+      ]
     }
   ],
   "contributorsPerLine": 7,
