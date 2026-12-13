@@ -13,5 +13,6 @@ resource "proxmox_virtual_environment_node_firewall" "pve2" {
   nftables            = true
   nosmurfs            = true
   smurf_log_level     = "alert"
+  tcpflags            = true
   tcp_flags_log_level = "alert"
 }

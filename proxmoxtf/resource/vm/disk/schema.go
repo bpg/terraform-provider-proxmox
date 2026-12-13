@@ -12,6 +12,7 @@ import (
 
 	"github.com/bpg/terraform-provider-proxmox/proxmoxtf/resource/validators"
 	"github.com/bpg/terraform-provider-proxmox/proxmoxtf/structure"
+	"github.com/bpg/terraform-provider-proxmox/utils"
 )
 
 const (
@@ -55,6 +56,30 @@ const (
 	mkDiskSSD                 = "ssd"
 )
 
+// suppressDiskListDiff suppresses a disk list diff when the disks only differ in order. path_in_datastore is left out
+// of that comparison, as a computed path follows the list position, but a configured path that differs from the state
+// is a change.
+func suppressDiskListDiff(k, oldValue, newValue string, d *schema.ResourceData) bool {
+	ignoreOrder := structure.SuppressIfListsOfMapsAreEqualIgnoringOrderByKey(mkDiskInterface, mkDiskPathInDatastore)
+	if !ignoreOrder(k, oldValue, newValue, d) {
+		return false
+	}
+
+	oldList, _ := d.GetChange(MkDisk)
+	oldDisks, _ := oldList.([]any)
+	config := d.GetRawConfig()
+
+	for iface, oldDisk := range utils.MapResourcesByAttribute(oldDisks, mkDiskInterface) {
+		oldPath, _ := oldDisk.(map[string]any)[mkDiskPathInDatastore].(string)
+
+		if path, ok := configuredPathInDatastore(config, iface); ok && path != oldPath {
+			return false
+		}
+	}
+
+	return true
+}
+
 // Schema returns the schema for the disk resource.
 func Schema() map[string]*schema.Schema {
 	return map[string]*schema.Schema{
@@ -83,9 +108,7 @@ func Schema() map[string]*schema.Schema {
 					},
 				}, nil
 			},
-			DiffSuppressFunc: structure.SuppressIfListsOfMapsAreEqualIgnoringOrderByKey(
-				mkDiskInterface, mkDiskPathInDatastore,
-			),
+			DiffSuppressFunc:      suppressDiskListDiff,
 			DiffSuppressOnRefresh: true,
 			Elem: &schema.Resource{
 				Schema: map[string]*schema.Schema{

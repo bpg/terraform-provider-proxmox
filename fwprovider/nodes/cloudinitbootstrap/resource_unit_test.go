@@ -43,34 +43,52 @@ func TestChangedSeedAttrs(t *testing.T) {
 func TestCheckVMConfig(t *testing.T) {
 	t.Parallel()
 
-	// VM configs as PVE 9 returns them.
+	// VM configs and statuses as PVE 9 returns them.
+	const (
+		plain = `{"status":"stopped","ha":{"managed":0}}`
+		ha    = `{"status":"stopped","ha":{"managed":1,"state":"stopped"}}`
+	)
+
 	tests := []struct {
-		name, config, iface, wantErr string
+		name, config, status, iface string
+		poweroff                    bool
+		wantErr                     string
 	}{
-		{"empty CD-ROM", `{"agent":"1","ide0":"none,media=cdrom"}`, "ide0", ""},
-		{"agent type only", `{"agent":"type=virtio","ide0":"none,media=cdrom"}`, "ide0", "guest agent is disabled"},
-		{"agent disabled", `{"agent":"enabled=0","ide0":"none,media=cdrom"}`, "ide0", "guest agent is disabled"},
-		{"no agent", `{"ide0":"none,media=cdrom"}`, "ide0", "guest agent is disabled"},
-		{"no slot", `{"agent":"1"}`, "ide0", ""},
-		{"disk on slot", `{"agent":"1","ide0":"local:100/vm-100-disk-0.qcow2,size=8G"}`, "ide0", "a disk (local:100/vm-100-disk-0.qcow2)"},
-		{"ISO in slot", `{"agent":"1","ide0":"local:iso/other.iso,media=cdrom"}`, "ide0", "a CD-ROM holding local:iso/other.iso"},
-		{"host drive", `{"agent":"1","ide0":"cdrom,media=cdrom"}`, "ide0", "the host's CD drive"},
+		{"empty CD-ROM", `{"agent":"1","ide0":"none,media=cdrom"}`, plain, "ide0", false, ""},
+		{"agent type only", `{"agent":"type=virtio","ide0":"none,media=cdrom"}`, plain, "ide0", false, "guest agent is disabled"},
+		{"agent disabled", `{"agent":"enabled=0","ide0":"none,media=cdrom"}`, plain, "ide0", false, "guest agent is disabled"},
+		{"no agent", `{"ide0":"none,media=cdrom"}`, plain, "ide0", false, "guest agent is disabled"},
+		{"no slot", `{"agent":"1"}`, plain, "ide0", false, ""},
+		{"disk on slot", `{"agent":"1","ide0":"local:100/vm-100-disk-0.qcow2,size=8G"}`, plain, "ide0", false, "a disk (local:100/vm-100-disk-0.qcow2)"},
+		{"ISO in slot", `{"agent":"1","ide0":"local:iso/other.iso,media=cdrom"}`, plain, "ide0", false, "a CD-ROM holding local:iso/other.iso"},
+		{"host drive", `{"agent":"1","ide0":"cdrom,media=cdrom"}`, plain, "ide0", false, "the host's CD drive"},
 		{
 			"cloud-init drive elsewhere",
 			`{"agent":"1","ide0":"none,media=cdrom","ide2":"local:100/vm-100-cloudinit.qcow2,media=cdrom"}`,
-			"ide0", "cloud-init drive on ide2",
+			plain, "ide0", false, "cloud-init drive on ide2",
 		},
-		{"seed on sata", `{"agent":"1","sata1":"none,media=cdrom"}`, "sata1", ""},
+		{"seed on sata", `{"agent":"1","sata1":"none,media=cdrom"}`, plain, "sata1", false, ""},
+		{"agent mode ignores HA and reboot", `{"agent":"1","reboot":0}`, ha, "ide0", false, ""},
+		{"poweroff without agent", `{"ide0":"none,media=cdrom"}`, plain, "ide0", true, ""},
+		{"poweroff with reboot allowed", `{"reboot":1}`, plain, "ide0", true, ""},
+		{"poweroff with reboot 0", `{"reboot":0}`, plain, "ide0", true, "has reboot set to 0"},
+		{"poweroff on HA", `{}`, ha, "ide0", true, "is managed by HA"},
+		{"poweroff checks the slot", `{"ide0":"local:iso/other.iso,media=cdrom"}`, plain, "ide0", true, "a CD-ROM holding local:iso/other.iso"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			var cfg vms.GetResponseData
-			require.NoError(t, json.Unmarshal([]byte(tt.config), &cfg))
+			var (
+				cfg    vms.GetResponseData
+				status vms.GetStatusResponseData
+			)
 
-			err := checkVMConfig(&cfg, 100, tt.iface)
+			require.NoError(t, json.Unmarshal([]byte(tt.config), &cfg))
+			require.NoError(t, json.Unmarshal([]byte(tt.status), &status))
+
+			err := checkVMConfig(&cfg, &status, 100, tt.iface, tt.poweroff)
 			if tt.wantErr == "" {
 				assert.NoError(t, err)
 

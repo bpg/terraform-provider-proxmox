@@ -62,7 +62,7 @@ resource "proxmox_virtual_environment_container" "ubuntu_container" {
   }
 
   operating_system {
-    template_file_id = proxmox_virtual_environment_download_file.ubuntu_2504_lxc_img.id
+    template_file_id = proxmox_download_file.ubuntu_2404_lxc_img.id
     # Or you can use a volume ID, as obtained from a "pvesm list <storage>"
     # template_file_id = "local:vztmpl/jammy-server-cloudimg-amd64.tar.gz"
     type = "ubuntu"
@@ -75,11 +75,11 @@ resource "proxmox_virtual_environment_container" "ubuntu_container" {
   }
 }
 
-resource "proxmox_virtual_environment_download_file" "ubuntu_2504_lxc_img" {
+resource "proxmox_download_file" "ubuntu_2404_lxc_img" {
   content_type = "vztmpl"
   datastore_id = "local"
   node_name    = "first-node"
-  url          = "https://mirrors.servercentral.com/ubuntu-cloud-images/releases/25.04/release/ubuntu-25.04-server-cloudimg-amd64-root.tar.xz"
+  url          = "https://cloud-images.ubuntu.com/minimal/releases/noble/release/ubuntu-24.04-minimal-cloudimg-amd64-root.tar.xz"
 }
 
 resource "random_password" "ubuntu_container_password" {
@@ -209,7 +209,7 @@ The `mount_point.volume` attribute accepts three forms:
         Proxmox applies its own default to a new container, and a clone keeps the value of
         its source. Removing the attribute keeps the current value, removing the whole
         `cpu` block removes the setting from the container.
-- `description` - (Optional) The description.
+- `description` - (Optional) The description of the container. Defaults to an empty string. Changing it updates the container in place (no re-creation).
 - `disk` - (Optional) The root filesystem (rootfs) storage configuration.
     Selects the Proxmox storage pool the container's root volume is created
     on. Backend-agnostic — works with directory, LVM, LVM-thin, ZFS, Ceph
@@ -235,6 +235,8 @@ The `mount_point.volume` attribute accepts three forms:
         - `servers` - (Optional) The list of DNS servers.
     - `entrypoint` - (Optional) Command to run as init, optionally with arguments. It may start with an absolute path, relative path, or a binary in `$PATH`.
     - `hostname` - (Optional) The hostname. Must be a valid DNS name.
+        Changing it updates the container in place; a running container is rebooted for the change to
+        take effect.
     - `ip_config` - (Optional) The IP configuration (one block per network
         device).
         - `ipv4` - (Optional) The IPv4 configuration.

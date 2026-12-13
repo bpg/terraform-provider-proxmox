@@ -66,7 +66,7 @@ resource "proxmox_cluster_options" "options" {
 - `max_workers` (Number) Defines how many workers (per node) are maximal started on actions like 'stopall VMs' or task from the ha-manager.
 - `migration_cidr` (String) Cluster wide migration network CIDR.
 - `migration_type` (String) Cluster wide migration type. Must be `secure` | `insecure` (default is `secure`).
-- `next_id` (Attributes) The ranges for the next free VM ID auto-selection pool. (see [below for nested schema](#nestedatt--next_id))
+- `next_id` (Attributes) The range for the next free VM ID auto-selection pool, and whether new guest IDs must be unique or within that range. (see [below for nested schema](#nestedatt--next_id))
 - `notify` (Attributes) Cluster-wide notification settings. (see [below for nested schema](#nestedatt--notify))
 
 ### Read-Only
@@ -78,7 +78,9 @@ resource "proxmox_cluster_options" "options" {
 
 Optional:
 
+- `enforce` (Boolean) Reject IDs for new guests outside of the configured `lower` and `upper` boundaries and, with `unique`, IDs that were used before. Unset boundaries default to `100` and `1000000`; `lower` is inclusive and `upper` exclusive. With `unique`, a guest with a fixed ID cannot be created again after it is destroyed, including when Terraform replaces it. Requires Proxmox VE 9.3+.
 - `lower` (Number) The minimum number for the next free VM ID. Must be higher or equal to 100
+- `unique` (Boolean) Only suggest guest IDs that are neither currently in use nor have previously been used. Requires Proxmox VE 9.3+.
 - `upper` (Number) The maximum number for the next free VM ID. Must be less or equal to 999999999
 
 
