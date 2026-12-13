@@ -7403,9 +7403,17 @@ func vmPlanDiskLocationAndSizeChanges(
 		}
 	}
 
+	// The config update already attached the volume of a repointed disk: it is neither moved nor resized as the old one.
+	repointed := map[string]bool{}
+
 	for oldIface, oldDisk := range diskOldEntries {
 		// Skip deleted disks - they are handled earlier in vmUpdate
 		if _, present := diskNewEntries[oldIface]; !present {
+			continue
+		}
+
+		if disk.PathInDatastoreChanged(d, oldIface, oldDisk) {
+			repointed[oldIface] = true
 			continue
 		}
 
@@ -7499,7 +7507,7 @@ func vmPlanDiskLocationAndSizeChanges(
 		}
 
 		for newIface, newDisk := range diskNewEntries {
-			if _, present := diskOldEntries[newIface]; !present {
+			if _, present := diskOldEntries[newIface]; !present || repointed[newIface] {
 				currentDisk := vmConfig.StorageDevices[newIface]
 				if currentDisk != nil && currentDisk.Size != nil && newDisk.Size != nil {
 					if currentDisk.Size.InMegabytes() < newDisk.Size.InMegabytes() {
