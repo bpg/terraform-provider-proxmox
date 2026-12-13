@@ -66,8 +66,10 @@ type clusterOptionsModel struct {
 }
 
 type clusterOptionsNextIDModel struct {
-	Lower types.Int64 `tfsdk:"lower"`
-	Upper types.Int64 `tfsdk:"upper"`
+	Lower   types.Int64 `tfsdk:"lower"`
+	Upper   types.Int64 `tfsdk:"upper"`
+	Unique  types.Bool  `tfsdk:"unique"`
+	Enforce types.Bool  `tfsdk:"enforce"`
 }
 
 type clusterOptionsNotifyModel struct {
@@ -116,7 +118,8 @@ func (m *clusterOptionsModel) migrationData() string {
 }
 
 // nextIDData returns settings for the "next-id" parameter string of the Proxmox VE API, if defined, otherwise an empty
-// string is returned.
+// string is returned. Unset attributes are left out, so that configurations without `unique` or `enforce` keep working
+// on Proxmox VE releases that predate them.
 func (m *clusterOptionsModel) nextIDData() string {
 	var nextIDDataParams []string
 
@@ -131,6 +134,20 @@ func (m *clusterOptionsModel) nextIDData() string {
 	if attribute.IsDefined(m.NextID.Upper) {
 		nextIDDataParams = append(nextIDDataParams, fmt.Sprintf("upper=%d", m.NextID.Upper.ValueInt64()))
 	}
+
+	addBool := func(name string, v types.Bool) {
+		if attribute.IsDefined(v) {
+			value := "0"
+			if v.ValueBool() {
+				value = "1"
+			}
+
+			nextIDDataParams = append(nextIDDataParams, fmt.Sprintf("%s=%s", name, value))
+		}
+	}
+
+	addBool("unique", m.NextID.Unique)
+	addBool("enforce", m.NextID.Enforce)
 
 	if len(nextIDDataParams) > 0 {
 		return strings.Join(nextIDDataParams, ",")
@@ -413,6 +430,8 @@ func (m *clusterOptionsModel) fromAPI(opts *cluster.OptionsResponseData) error {
 		m.NextID = &clusterOptionsNextIDModel{}
 		m.NextID.Lower = types.Int64PointerValue(opts.NextID.Lower.PointerInt64())
 		m.NextID.Upper = types.Int64PointerValue(opts.NextID.Upper.PointerInt64())
+		m.NextID.Unique = types.BoolPointerValue(opts.NextID.Unique.PointerBool())
+		m.NextID.Enforce = types.BoolPointerValue(opts.NextID.Enforce.PointerBool())
 	}
 
 	if opts.Notify != nil {
