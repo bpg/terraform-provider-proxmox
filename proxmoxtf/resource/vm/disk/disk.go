@@ -679,8 +679,29 @@ func pathInDatastoreConfigured(config cty.Value, iface string) bool {
 	return configured
 }
 
+// PathInDatastoreChanged reports whether the configuration sets path_in_datastore for the disk on iface to another
+// volume than oldDisk's, so the update attaches that volume in place of oldDisk's.
+func PathInDatastoreChanged(d *schema.ResourceData, iface string, oldDisk *vms.CustomStorageDevice) bool {
+	return pathInDatastoreChanged(d.GetRawConfig(), iface, oldDisk)
+}
+
+func pathInDatastoreChanged(config cty.Value, iface string, oldDisk *vms.CustomStorageDevice) bool {
+	if oldDisk == nil {
+		return false
+	}
+
+	path, configured := configuredPathInDatastore(config, iface)
+	if !configured {
+		return false
+	}
+
+	oldPath := oldDisk.PathInDatastore()
+
+	return oldPath == nil || path != *oldPath
+}
+
 // configuredPathInDatastore returns the path_in_datastore the configuration sets for the disk on iface, and whether
-// it sets one. An unknown path counts as set and is returned as an empty string.
+// it sets one. An empty path counts as not set. An unknown path counts as set and is returned as an empty string.
 func configuredPathInDatastore(config cty.Value, iface string) (string, bool) {
 	if config.IsNull() || !config.IsKnown() || !config.Type().IsObjectType() || !config.Type().HasAttribute(MkDisk) {
 		return "", false
@@ -714,7 +735,7 @@ func configuredPathInDatastore(config cty.Value, iface string) (string, bool) {
 			return "", true
 		}
 
-		return path.AsString(), true
+		return path.AsString(), path.AsString() != ""
 	}
 
 	return "", false
@@ -769,8 +790,7 @@ func Update(
 			case currentDisks[iface] != nil:
 				// A configured path_in_datastore that differs from the state attaches that volume in place of the
 				// current one. PVE detaches the current volume without deleting it.
-				volumeChanged := disk != nil && oldDisks[iface] != nil && pathInDatastoreConfigured(config, iface) &&
-					disk.FileVolume != oldDisks[iface].FileVolume
+				volumeChanged := disk != nil && pathInDatastoreChanged(config, iface, oldDisks[iface])
 
 				if !volumeChanged && oldDisks[iface].Equals(disk) {
 					// Disk hasn't changed, skip update

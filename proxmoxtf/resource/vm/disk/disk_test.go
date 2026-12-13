@@ -1326,13 +1326,17 @@ func TestWithNewVolume(t *testing.T) {
 func TestDiskPathInDatastoreChange(t *testing.T) {
 	t.Parallel()
 
-	disk := func(iface, path string) map[string]any {
+	diskOn := func(datastoreID, iface, path string) map[string]any {
 		return map[string]any{
 			mkDiskInterface:       iface,
-			mkDiskDatastoreID:     "local-lvm",
+			mkDiskDatastoreID:     datastoreID,
 			mkDiskSize:            1,
 			mkDiskPathInDatastore: path,
 		}
+	}
+
+	disk := func(iface, path string) map[string]any {
+		return diskOn("local-lvm", iface, path)
 	}
 
 	prior := schema.TestResourceDataRaw(t, Schema(), map[string]any{
@@ -1384,6 +1388,18 @@ func TestDiskPathInDatastoreChange(t *testing.T) {
 			disks: []map[string]any{disk("scsi1", "vm-100-disk-1"), disk("scsi0", "vm-100-disk-0")},
 			raw:   []cty.Value{rawDisk("scsi1", str("vm-100-disk-1")), rawDisk("scsi0", str("vm-100-disk-0"))},
 		},
+		{
+			name:  "disks reordered, path set to an empty string",
+			disks: []map[string]any{disk("scsi1", ""), disk("scsi0", "")},
+			raw:   []cty.Value{rawDisk("scsi1", str("")), rawDisk("scsi0", str(""))},
+		},
+		{
+			// move_disk applies a datastore change, the config update must not send the volume on the new datastore
+			name:       "datastore changed, path set to the current volume",
+			disks:      []map[string]any{diskOn("tank", "scsi0", "vm-100-disk-0"), disk("scsi1", "")},
+			raw:        []cty.Value{rawDisk("scsi0", str("vm-100-disk-0")), rawDisk("scsi1", nil)},
+			wantChange: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -1429,12 +1445,17 @@ func TestDiskPathInDatastoreChange(t *testing.T) {
 			_, diags := Update(context.Background(), nil, "test-node", 100, d, planDisks, currentDisks(), updateBody)
 			require.False(t, diags.HasError())
 
-			for iface, volume := range tt.wantVolume {
+			for _, iface := range []string{"scsi0", "scsi1"} {
+				volume, ok := tt.wantVolume[iface]
+				if !ok {
+					require.NotContains(t, updateBody.CustomStorageDevices, iface, "disk must not be sent")
+
+					continue
+				}
+
 				require.Contains(t, updateBody.CustomStorageDevices, iface)
 				require.Equal(t, volume, updateBody.CustomStorageDevices[iface].FileVolume)
 			}
-
-			require.NotContains(t, updateBody.CustomStorageDevices, "scsi1", "unchanged disk must not be sent")
 		})
 	}
 }

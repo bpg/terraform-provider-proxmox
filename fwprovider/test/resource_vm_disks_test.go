@@ -41,6 +41,10 @@ func TestAccResourceVMDisks(t *testing.T) {
 	imageFileID := te.DownloadCloudImage()
 	te.AddTemplateVars(map[string]any{"ImageFileID": imageFileID})
 
+	ownVolumeVMID := 100000 + rand.Intn(99999)
+	emptyPathVMID := 100000 + rand.Intn(99999)
+	pinnedMoveVMID := 100000 + rand.Intn(99999)
+
 	tests := []struct {
 		name   string
 		steps  []resource.TestStep
@@ -1527,6 +1531,83 @@ func TestAccResourceVMDisks(t *testing.T) {
 				},
 			},
 		}, nil},
+		{"change path_in_datastore to a smaller volume of the same VM", []resource.TestStep{
+			{
+				Config: te.RenderConfig(diskOwnVolumeConfig(ownVolumeVMID, 2, "")),
+			},
+			{
+				// Size follows the new volume: the old volume's size must not be compared with it (no shrink error).
+				PreConfig: func() {
+					te.ExecuteNodeCommands([]string{
+						fmt.Sprintf("pvesm alloc local-lvm %[1]d vm-%[1]d-disk-7 1G", ownVolumeVMID),
+					})
+				},
+				Config: te.RenderConfig(diskOwnVolumeConfig(ownVolumeVMID, 1, fmt.Sprintf("vm-%d-disk-7", ownVolumeVMID))),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("proxmox_virtual_environment_vm.test_disk_own_volume", plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: checkRawDiskVolumes(te, ownVolumeVMID, map[string]string{
+					"scsi0":   fmt.Sprintf("local-lvm:vm-%d-disk-7", ownVolumeVMID),
+					"unused0": fmt.Sprintf("local-lvm:vm-%d-disk-0", ownVolumeVMID),
+				}),
+			},
+			{
+				Config: te.RenderConfig(diskOwnVolumeConfig(ownVolumeVMID, 1, fmt.Sprintf("vm-%d-disk-7", ownVolumeVMID))),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+		}, nil},
+		{"reorder disks with an empty path_in_datastore", []resource.TestStep{
+			{
+				Config: te.RenderConfig(diskEmptyPathConfig(emptyPathVMID, "scsi0", "scsi1")),
+			},
+			{
+				Config: te.RenderConfig(diskEmptyPathConfig(emptyPathVMID, "scsi1", "scsi0")),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+				Check: checkRawDiskVolumes(te, emptyPathVMID, map[string]string{
+					"scsi0": fmt.Sprintf("local-lvm:vm-%d-disk-0", emptyPathVMID),
+					"scsi1": fmt.Sprintf("local-lvm:vm-%d-disk-1", emptyPathVMID),
+				}),
+			},
+		}, nil},
+		{"move a disk with path_in_datastore set to its volume", []resource.TestStep{
+			{
+				Config: te.RenderConfig(diskPinnedMoveConfig(pinnedMoveVMID, "local-lvm", false)),
+			},
+			{
+				Config: te.RenderConfig(diskPinnedMoveConfig(pinnedMoveVMID, "local-lvm", true)),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+			{
+				Config: te.RenderConfig(diskPinnedMoveConfig(pinnedMoveVMID, te.ZfsDatastoreID, true)),
+				Check: checkRawDiskVolumes(te, pinnedMoveVMID, map[string]string{
+					"scsi0": fmt.Sprintf("%s:vm-%d-disk-0", te.ZfsDatastoreID, pinnedMoveVMID),
+				}),
+			},
+			{
+				Config: te.RenderConfig(diskPinnedMoveConfig(pinnedMoveVMID, te.ZfsDatastoreID, true)),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+		}, func() (bool, string) {
+			return te.ZfsDatastoreID == "", "skipping: PROXMOX_VE_ACC_ZFS_DATASTORE_ID is not set"
+		}},
 	}
 
 	for _, tt := range tests {
@@ -1586,6 +1667,99 @@ func diskRepointConfig(dataDisk int) string {
 			path_in_datastore = proxmox_virtual_environment_vm.test_disk_repoint_data.disk[%d].path_in_datastore
 		}
 	}`, dataDisk)
+}
+
+// diskOwnVolumeConfig is a stopped VM with one disk, attached to path when path is set.
+func diskOwnVolumeConfig(vmID, size int, path string) string {
+	pathLine := ""
+	if path != "" {
+		pathLine = fmt.Sprintf("path_in_datastore = %q", path)
+	}
+
+	return fmt.Sprintf(`
+	resource "proxmox_virtual_environment_vm" "test_disk_own_volume" {
+		node_name = "{{.NodeName}}"
+		vm_id     = %d
+		started   = false
+		name      = "test-disk-own-volume"
+
+		disk {
+			datastore_id = "local-lvm"
+			interface    = "scsi0"
+			size         = %d
+			%s
+		}
+	}`, vmID, size, pathLine)
+}
+
+// diskEmptyPathConfig is a stopped VM with two disks that set path_in_datastore to an empty string, in the given order.
+func diskEmptyPathConfig(vmID int, first, second string) string {
+	block := func(iface string) string {
+		return fmt.Sprintf(`
+		disk {
+			datastore_id      = "local-lvm"
+			interface         = "%s"
+			size              = 1
+			path_in_datastore = ""
+		}`, iface)
+	}
+
+	return fmt.Sprintf(`
+	resource "proxmox_virtual_environment_vm" "test_disk_empty_path" {
+		node_name = "{{.NodeName}}"
+		vm_id     = %d
+		started   = false
+		name      = "test-disk-empty-path"
+		%s
+		%s
+	}`, vmID, block(first), block(second))
+}
+
+// diskPinnedMoveConfig is a stopped VM with one disk on datastoreID, with path_in_datastore set to its volume if pinned.
+func diskPinnedMoveConfig(vmID int, datastoreID string, pinned bool) string {
+	pathLine := ""
+	if pinned {
+		pathLine = fmt.Sprintf(`path_in_datastore = "vm-%d-disk-0"`, vmID)
+	}
+
+	return fmt.Sprintf(`
+	resource "proxmox_virtual_environment_vm" "test_disk_pinned_move" {
+		node_name = "{{.NodeName}}"
+		vm_id     = %d
+		started   = false
+		name      = "test-disk-pinned-move"
+
+		disk {
+			datastore_id = "%s"
+			interface    = "scsi0"
+			size         = 1
+			%s
+		}
+	}`, vmID, datastoreID, pathLine)
+}
+
+// checkRawDiskVolumes verifies that each config key of the VM, as PVE stores it, holds the expected volume.
+func checkRawDiskVolumes(te *Environment, vmID int, want map[string]string) resource.TestCheckFunc {
+	return func(*terraform.State) error {
+		vm := te.NodeClient().VM(vmID)
+
+		var resBody struct {
+			Data map[string]any `json:"data,omitempty"`
+		}
+
+		if err := vm.DoRequest(context.Background(), http.MethodGet, vm.ExpandPath("config"), nil, &resBody); err != nil {
+			return fmt.Errorf("failed to get VM config: %w", err)
+		}
+
+		for key, volume := range want {
+			value, _ := resBody.Data[key].(string)
+			if got, _, _ := strings.Cut(value, ","); got != volume {
+				return fmt.Errorf("expected %s to be %s, got %q", key, volume, value)
+			}
+		}
+
+		return nil
+	}
 }
 
 // checkDiskRepointVolume verifies via the API that scsi1 of the test VM is disk dataDisk of the holder VM.
