@@ -82,6 +82,9 @@ func TestAccResourceContainer(t *testing.T) {
 					device_passthrough {
 						path = "/dev/zero"
 					}
+					device_passthrough {
+						path = "/dev/null"
+					}
 					description = <<-EOT
 						my
 						description
@@ -108,7 +111,7 @@ func TestAccResourceContainer(t *testing.T) {
 						"unprivileged":              "true",
 						"cpu.0.limit":               "1.5",
 						"description":               "my\ndescription\nvalue\n",
-						"device_passthrough.#":      "1",
+						"device_passthrough.#":      "2",
 						"device_passthrough.0.mode": "0660",
 						"initialization.0.dns.#":    "0",
 					}),
@@ -127,6 +130,10 @@ func TestAccResourceContainer(t *testing.T) {
 						require.True(te.t, ok, `"dev0" passthrough device not found`)
 						require.NotNil(te.t, dev0, `"dev0" passthrough device is <nil>`)
 						require.Equal(te.t, "/dev/zero", dev0.Path)
+
+						dev1, ok := ctInfo.PassthroughDevices["dev1"]
+						require.True(te.t, ok, `"dev1" passthrough device not found`)
+						require.Equal(te.t, "/dev/null", dev1.Path)
 
 						return nil
 					},
@@ -155,6 +162,9 @@ func TestAccResourceContainer(t *testing.T) {
 					device_passthrough {
 						path = "/dev/zero"
 					}
+					device_passthrough {
+						path = "/dev/null"
+					}
 					description = <<-EOT
 						my
 						description
@@ -181,14 +191,14 @@ func TestAccResourceContainer(t *testing.T) {
 					ResourceAttributes(accTestContainerName, map[string]string{
 						"cpu.0.limit":            "2",
 						"description":            "my\ndescription\nvalue\n",
-						"device_passthrough.#":   "1",
+						"device_passthrough.#":   "2",
 						"initialization.0.dns.#": "0",
 						"disk.0.mount_options.#": "1",
 					}),
 				),
 			},
 			{
-				// remove disk options
+				// remove disk options and the first device passthrough entry
 				Config: te.RenderConfig(`
 				resource "proxmox_virtual_environment_container" "test_container" {
 					node_name = "{{.NodeName}}"
@@ -206,7 +216,7 @@ func TestAccResourceContainer(t *testing.T) {
 						path   = "mnt/local"
 					}
 					device_passthrough {
-						path = "/dev/zero"
+						path = "/dev/null"
 					}
 					description = <<-EOT
 						my
@@ -232,8 +242,76 @@ func TestAccResourceContainer(t *testing.T) {
 				}`, WithRootPAMAuth()),
 				Check: resource.ComposeTestCheckFunc(
 					ResourceAttributes(accTestContainerName, map[string]string{
-						"disk.0.mount_options.#": "0",
+						"disk.0.mount_options.#":    "0",
+						"device_passthrough.#":      "1",
+						"device_passthrough.0.path": "/dev/null",
 					}),
+					func(*terraform.State) error {
+						ct := te.NodeClient().Container(accTestContainerID)
+
+						ctInfo, err := ct.GetContainer(t.Context())
+						require.NoError(te.t, err, "failed to get container")
+						require.Len(te.t, ctInfo.PassthroughDevices, 1, "the dropped passthrough device should have been removed")
+						require.Contains(te.t, ctInfo.PassthroughDevices, "dev0")
+						require.Equal(te.t, "/dev/null", ctInfo.PassthroughDevices["dev0"].Path)
+
+						return nil
+					},
+				),
+			},
+			{
+				// remove the only device passthrough entry
+				Config: te.RenderConfig(`
+				resource "proxmox_virtual_environment_container" "test_container" {
+					node_name = "{{.NodeName}}"
+					vm_id     = {{.TestContainerID}}
+					timeout_delete = {{ .TimeoutDelete }}
+					unprivileged = true
+					disk {
+						datastore_id = "{{.ContainerDatastoreID}}"
+						size         = 4
+						mount_options = []
+					}
+					mount_point {
+						volume = "{{.ContainerDatastoreID}}"
+						size   = "4G"
+						path   = "mnt/local"
+					}
+					description = <<-EOT
+						my
+						description
+						value
+					EOT
+					initialization {
+						hostname = "test"
+						ip_config {
+							ipv4 {
+								address = "172.16.10.10/15"
+								gateway = "172.16.0.1"
+							}
+						}
+					}
+					network_interface {
+						name = "vmbr0"
+					}
+					operating_system {
+						template_file_id = "local:vztmpl/{{.ImageFileName}}"
+						type             = "alpine"
+					}
+				}`, WithRootPAMAuth()),
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes(accTestContainerName, map[string]string{
+						"device_passthrough.#": "0",
+					}),
+					func(*terraform.State) error {
+						ct := te.NodeClient().Container(accTestContainerID)
+
+						ctInfo, err := ct.GetContainer(t.Context())
+						require.NoError(te.t, err, "failed to get container")
+						require.Empty(te.t, ctInfo.PassthroughDevices, "passthrough devices should have been removed")
+
+						return nil
+					},
 				),
 			},
 		},
