@@ -19,10 +19,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -492,4 +495,111 @@ func TestAccDeleteDatastoreFileWaitsForTask(t *testing.T) {
 		[]string{fmt.Sprintf("test -f /var/lib/vz/dump/%s && echo present", fname)})
 	require.NoError(t, execErr)
 	assert.Contains(t, string(out), "present", "protected file should still exist after failed delete")
+}
+
+func TestAccResourceFileLocalSourceChange(t *testing.T) {
+	te := InitEnvironment(t)
+
+	initialContent := "#cloud-config\nhostname: initial\n"
+	updatedContent := "#cloud-config\nhostname: updated-content\n"
+
+	snippetFile := CreateTempFile(t, "snippet-local-change-*.yaml", initialContent)
+	snippetPath := strings.ReplaceAll(snippetFile.Name(), `\`, `/`)
+	snippetName := filepath.Base(snippetPath)
+
+	t.Cleanup(func() {
+		err := te.NodeStorageClient().DeleteDatastoreFile(context.Background(), fmt.Sprintf("snippets/%s", snippetName)).Err()
+		if err != nil {
+			t.Logf("cleanup: failed to delete snippet %s: %v", snippetName, err)
+		}
+	})
+
+	te.AddTemplateVars(map[string]any{
+		"SnippetPath": snippetPath,
+	})
+
+	config := te.RenderConfig(`
+		resource "proxmox_virtual_environment_file" "local_change" {
+			datastore_id = "local"
+			node_name    = "{{.NodeName}}"
+			source_file {
+				path = "{{.SnippetPath}}"
+			}
+		}`)
+
+	checkRemoteContent := func(want string) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			out, err := te.SSHClient().ExecuteNodeCommands(
+				context.Background(),
+				te.NodeName,
+				[]string{"cat /var/lib/vz/snippets/" + snippetName},
+			)
+			if err != nil {
+				return fmt.Errorf("failed to read remote snippet %s: %w", snippetName, err)
+			}
+
+			if strings.TrimSpace(string(out)) != strings.TrimSpace(want) {
+				return fmt.Errorf("expected snippet content %q, got %q", strings.TrimSpace(want), strings.TrimSpace(string(out)))
+			}
+
+			return nil
+		}
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes("proxmox_virtual_environment_file.local_change", map[string]string{
+						"content_type":          "snippets",
+						"file_name":             snippetName,
+						"file_size":             strconv.Itoa(len(initialContent)),
+						"id":                    fmt.Sprintf("local:snippets/%s", snippetName),
+						"source_file.0.changed": "false",
+					}),
+					checkRemoteContent(initialContent),
+				),
+			},
+			{
+				PreConfig: func() {
+					require.NoError(t, os.WriteFile(snippetPath, []byte(updatedContent), 0o600))
+
+					nextTime := time.Now().Add(time.Minute)
+					require.NoError(t, os.Chtimes(snippetPath, nextTime, nextTime))
+				},
+				Config: config,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(
+							"proxmox_virtual_environment_file.local_change",
+							plancheck.ResourceActionReplace,
+						),
+					},
+				},
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes("proxmox_virtual_environment_file.local_change", map[string]string{
+						"content_type":          "snippets",
+						"file_name":             snippetName,
+						"file_size":             strconv.Itoa(len(updatedContent)),
+						"id":                    fmt.Sprintf("local:snippets/%s", snippetName),
+						"source_file.0.changed": "false",
+					}),
+					checkRemoteContent(updatedContent),
+				),
+			},
+			{
+				Config: config,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(
+							"proxmox_virtual_environment_file.local_change",
+							plancheck.ResourceActionNoop,
+						),
+					},
+				},
+			},
+		},
+	})
 }

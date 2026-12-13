@@ -938,32 +938,34 @@ func fileRead(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnosti
 			sourceFileBlock := sourceFile[0].(map[string]any)
 			sourceFilePath := sourceFileBlock[mkResourceVirtualEnvironmentFileSourceFilePath].(string)
 
-			fileModificationDate, fileSize, fileTag, err := readFileAttrs(ctx, sourceFilePath)
-			diags = append(diags, diag.FromErr(err)...)
-
-			if fileModificationDate != "" || fileSize != 0 || fileTag != "" {
-				// only when file from state exists
-				err = d.Set(mkResourceVirtualEnvironmentFileFileModificationDate, fileModificationDate)
-				diags = append(diags, diag.FromErr(err)...)
-				err = d.Set(mkResourceVirtualEnvironmentFileFileSize, fileSize)
-				diags = append(diags, diag.FromErr(err)...)
-				err = d.Set(mkResourceVirtualEnvironmentFileFileTag, fileTag)
-				diags = append(diags, diag.FromErr(err)...)
-			}
-
 			lastFileMD := d.Get(mkResourceVirtualEnvironmentFileFileModificationDate).(string)
 			lastFileSize := int64(d.Get(mkResourceVirtualEnvironmentFileFileSize).(int))
 			lastFileTag := d.Get(mkResourceVirtualEnvironmentFileFileTag).(string)
 
-			// just to make the logic easier to read
-			changed := false
-			if lastFileMD != "" && lastFileSize != 0 && lastFileTag != "" {
-				changed = lastFileMD != fileModificationDate || lastFileSize != fileSize || lastFileTag != fileTag
-			}
-
-			sourceFileBlock[mkResourceVirtualEnvironmentFileSourceFileChanged] = changed
-			err = d.Set(mkResourceVirtualEnvironmentFileSourceFile, sourceFile)
+			fileModificationDate, fileSize, fileTag, err := readFileAttrs(ctx, sourceFilePath)
 			diags = append(diags, diag.FromErr(err)...)
+
+			if err == nil {
+				hasLastAttrs := lastFileMD != "" || lastFileSize > 0 || lastFileTag != ""
+				hasCurrentAttrs := fileModificationDate != "" || fileSize > 0 || fileTag != ""
+				changed := hasLastAttrs && hasCurrentAttrs &&
+					(lastFileMD != fileModificationDate || lastFileSize != fileSize || lastFileTag != fileTag)
+
+				if hasCurrentAttrs && !changed {
+					// Only record baseline metadata when the source file exists and has not drifted;
+					// preserving prior metadata when changed keeps refresh-then-plan idempotent.
+					err = d.Set(mkResourceVirtualEnvironmentFileFileModificationDate, fileModificationDate)
+					diags = append(diags, diag.FromErr(err)...)
+					err = d.Set(mkResourceVirtualEnvironmentFileFileSize, fileSize)
+					diags = append(diags, diag.FromErr(err)...)
+					err = d.Set(mkResourceVirtualEnvironmentFileFileTag, fileTag)
+					diags = append(diags, diag.FromErr(err)...)
+				}
+
+				sourceFileBlock[mkResourceVirtualEnvironmentFileSourceFileChanged] = changed
+				err = d.Set(mkResourceVirtualEnvironmentFileSourceFile, sourceFile)
+				diags = append(diags, diag.FromErr(err)...)
+			}
 
 			if diags.HasError() {
 				return diags
