@@ -303,6 +303,7 @@
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/yazouv"><img src="https://avatars.githubusercontent.com/u/74146898?v=4&size=100" width="100px" height="100px" alt="Yazouv"/><br /><sub><b>Yazouv</b></sub></a><br /><a href="https://github.com/bpg/terraform-provider-proxmox/commits?author=yazouv" title="Documentation">📖</a></td>
     </tr>
     <tr>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/bootc"><img src="https://avatars.githubusercontent.com/u/796037?v=4&size=100" width="100px" height="100px" alt="Chris Boot"/><br /><sub><b>Chris Boot</b></sub></a><br /><a href="https://github.com/bpg/terraform-provider-proxmox/commits?author=bootc" title="Code">💻</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://joshazmy.me"><img src="https://avatars.githubusercontent.com/u/202548906?v=4&size=100" width="100px" height="100px" alt="Joshua Azmy"/><br /><sub><b>Joshua Azmy</b></sub></a><br /><a href="https://github.com/bpg/terraform-provider-proxmox/commits?author=joshazmy" title="Code">💻</a></td>
     </tr>
   </tbody>

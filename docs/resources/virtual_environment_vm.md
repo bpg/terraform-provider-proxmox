@@ -266,7 +266,9 @@ output "ubuntu_vm_public_key" {
     - `path_in_datastore` - (Optional) The in-datastore path to the disk image.
         ***Experimental.*** Use to attach another VM's disks,
         or (as root only) host's filesystem paths (`datastore_id` empty string).
-        See "*Example: Attached disks*".
+        See "*Example: Attached disks*". Changing it on an existing disk
+        attaches the new volume in place. The previous volume is detached,
+        not deleted. Set `size` to the size of the new volume.
     - `discard` - (Optional) Whether to pass discard/trim requests to the
         underlying storage. Supported values are `on`/`ignore` (defaults
         to `ignore`).
