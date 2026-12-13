@@ -1504,6 +1504,29 @@ func TestAccResourceVMDisks(t *testing.T) {
 				ExpectError: regexp.MustCompile(`queues are only supported for SCSI disks`),
 			},
 		}, nil},
+		{"change path_in_datastore to another existing volume", []resource.TestStep{
+			{
+				Config: te.RenderConfig(diskRepointConfig(0)),
+				Check:  checkDiskRepointVolume(te, 0),
+			},
+			{
+				Config: te.RenderConfig(diskRepointConfig(1)),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("proxmox_virtual_environment_vm.test_disk_repoint", plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: checkDiskRepointVolume(te, 1),
+			},
+			{
+				Config: te.RenderConfig(diskRepointConfig(1)),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+		}, nil},
 	}
 
 	for _, tt := range tests {
@@ -1521,6 +1544,85 @@ func TestAccResourceVMDisks(t *testing.T) {
 				Steps:                    tt.steps,
 			})
 		})
+	}
+}
+
+// diskRepointConfig attaches disk dataDisk of a stopped holder VM as scsi1 of the test VM.
+func diskRepointConfig(dataDisk int) string {
+	return fmt.Sprintf(`
+	resource "proxmox_virtual_environment_vm" "test_disk_repoint_data" {
+		node_name = "{{.NodeName}}"
+		started   = false
+		name      = "test-disk-repoint-data"
+
+		disk {
+			datastore_id = "local-lvm"
+			interface    = "scsi0"
+			size         = 1
+		}
+
+		disk {
+			datastore_id = "local-lvm"
+			interface    = "scsi1"
+			size         = 1
+		}
+	}
+
+	resource "proxmox_virtual_environment_vm" "test_disk_repoint" {
+		node_name = "{{.NodeName}}"
+		started   = false
+		name      = "test-disk-repoint"
+
+		disk {
+			datastore_id = "local-lvm"
+			interface    = "scsi0"
+			size         = 8
+		}
+
+		disk {
+			datastore_id      = "local-lvm"
+			interface         = "scsi1"
+			size              = 1
+			path_in_datastore = proxmox_virtual_environment_vm.test_disk_repoint_data.disk[%d].path_in_datastore
+		}
+	}`, dataDisk)
+}
+
+// checkDiskRepointVolume verifies via the API that scsi1 of the test VM is disk dataDisk of the holder VM.
+func checkDiskRepointVolume(te *Environment, dataDisk int) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		data, ok := s.RootModule().Resources["proxmox_virtual_environment_vm.test_disk_repoint_data"]
+		if !ok {
+			return errors.New("holder VM not found in state")
+		}
+
+		rs, ok := s.RootModule().Resources["proxmox_virtual_environment_vm.test_disk_repoint"]
+		if !ok {
+			return errors.New("test VM not found in state")
+		}
+
+		want := "local-lvm:" + data.Primary.Attributes[fmt.Sprintf("disk.%d.path_in_datastore", dataDisk)]
+
+		vmID, err := strconv.Atoi(rs.Primary.Attributes["vm_id"])
+		if err != nil {
+			return fmt.Errorf("failed to parse vm_id: %w", err)
+		}
+
+		vmConfig, err := te.NodeClient().VM(vmID).GetVM(context.Background())
+		if err != nil {
+			return fmt.Errorf("failed to get VM config: %w", err)
+		}
+
+		disk, ok := vmConfig.StorageDevices["scsi1"]
+		if !ok || disk == nil {
+			return errors.New("scsi1 not found in the VM config")
+		}
+
+		if disk.FileVolume != want {
+			return fmt.Errorf("expected scsi1 to be %s, got %s", want, disk.FileVolume)
+		}
+
+		return nil
 	}
 }
 
