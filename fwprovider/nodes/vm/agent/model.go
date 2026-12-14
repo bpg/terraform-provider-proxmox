@@ -21,16 +21,18 @@ import (
 type Value = types.Object
 
 type Model struct {
-	Enabled types.Bool   `tfsdk:"enabled"`
-	Trim    types.Bool   `tfsdk:"trim"`
-	Type    types.String `tfsdk:"type"`
+	Enabled  types.Bool   `tfsdk:"enabled"`
+	Trim     types.Bool   `tfsdk:"trim"`
+	Type     types.String `tfsdk:"type"`
+	FreezeFS types.Bool   `tfsdk:"freeze_fs"`
 }
 
 func attributeTypes() map[string]attr.Type {
 	return map[string]attr.Type{
-		"enabled": types.BoolType,
-		"trim":    types.BoolType,
-		"type":    types.StringType,
+		"enabled":   types.BoolType,
+		"trim":      types.BoolType,
+		"type":      types.StringType,
+		"freeze_fs": types.BoolType,
 	}
 }
 
@@ -47,6 +49,11 @@ func NewValue(ctx context.Context, config *vms.GetResponseData, diags *diag.Diag
 		Enabled:  types.BoolPointerValue(config.Agent.Enabled.PointerBool()),
 		Trim:     types.BoolPointerValue(config.Agent.TrimClonedDisks.PointerBool()),
 		Type:     types.StringPointerValue(config.Agent.Type),
+		FreezeFS: types.BoolValue(true),
+	}
+
+	if config.Agent.FreezeFS != nil {
+		model.FreezeFS = types.BoolPointerValue(config.Agent.FreezeFS.PointerBool())
 	}
 
 	obj, d := types.ObjectValueFrom(ctx, attributeTypes(), model)
@@ -94,5 +101,6 @@ func (m *Model) toAPI() *vms.CustomAgent {
 		Enabled:         attribute.CustomBoolPtrFromValue(m.Enabled),
 		TrimClonedDisks: attribute.CustomBoolPtrFromValue(m.Trim),
 		Type:            attribute.StringPtrFromValue(m.Type),
+		FreezeFS:        attribute.CustomBoolPtrFromValue(m.FreezeFS),
 	}
 }

@@ -19,11 +19,17 @@ import (
 	"github.com/bpg/terraform-provider-proxmox/proxmox/nodes/vms"
 )
 
-func TestResourceSchemaType(t *testing.T) {
+func TestResourceSchemaFreezeFS(t *testing.T) {
 	t.Parallel()
 
 	attribute, ok := ResourceSchema().(schema.SingleNestedAttribute)
 	require.True(t, ok)
+
+	freezeFS, ok := attribute.Attributes["freeze_fs"].(schema.BoolAttribute)
+	require.True(t, ok)
+	require.True(t, freezeFS.Optional)
+	require.True(t, freezeFS.Computed)
+	require.NotNil(t, freezeFS.Default)
 
 	agentType, ok := attribute.Attributes["type"].(schema.StringAttribute)
 	require.True(t, ok)
@@ -32,18 +38,21 @@ func TestResourceSchemaType(t *testing.T) {
 	require.Nil(t, agentType.Default)
 }
 
-func TestModelToAPIOmitsUnsetType(t *testing.T) {
+func TestModelToAPIOmitsUnsetTypeAndPreservesFreezeFSFalse(t *testing.T) {
 	t.Parallel()
 
 	model := Model{
 		Enabled:  types.BoolValue(true),
 		Trim:     types.BoolValue(false),
 		Type:     types.StringUnknown(),
+		FreezeFS: types.BoolValue(false),
 	}
 
 	apiAgent := model.toAPI()
 
 	require.Nil(t, apiAgent.Type)
+	require.NotNil(t, apiAgent.FreezeFS)
+	require.False(t, bool(*apiAgent.FreezeFS))
 }
 
 func TestFillUpdateBodyRemovesAgentBlock(t *testing.T) {
@@ -53,12 +62,14 @@ func TestFillUpdateBodyRemovesAgentBlock(t *testing.T) {
 		"enabled":   types.BoolType,
 		"trim":      types.BoolType,
 		"type":      types.StringType,
+		"freeze_fs": types.BoolType,
 	})
 
 	stateModel := Model{
 		Enabled:  types.BoolValue(true),
 		Trim:     types.BoolValue(false),
 		Type:     types.StringValue("virtio"),
+		FreezeFS: types.BoolValue(false),
 	}
 	state, d := types.ObjectValueFrom(context.Background(), attributeTypes(), stateModel)
 	require.False(t, d.HasError())

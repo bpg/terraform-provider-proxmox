@@ -42,6 +42,12 @@ func ResourceSchema() schema.Attribute {
 					stringvalidator.OneOf("virtio", "isa"),
 				},
 			},
+			"freeze_fs": schema.BoolAttribute{
+				Description: "Whether filesystem freeze is enabled for backup operations.",
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(true),
+			},
 		},
 	}
 }

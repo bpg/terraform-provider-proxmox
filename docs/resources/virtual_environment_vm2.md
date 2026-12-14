@@ -54,6 +54,7 @@ The attributes are also marked as optional to allow the practitioner to set (or 
 Optional:
 
 - `enabled` (Boolean) Whether the QEMU guest agent is enabled.
+- `freeze_fs` (Boolean) Whether filesystem freeze is enabled for backup operations.
 - `trim` (Boolean) Whether to enable fstrim after cloning.
 - `type` (String) The QEMU guest agent interface type.
 
