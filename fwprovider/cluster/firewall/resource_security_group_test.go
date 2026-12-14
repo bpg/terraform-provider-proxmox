@@ -402,7 +402,7 @@ func TestAccResourceClusterFirewallSecurityGroup(t *testing.T) {
 				},
 			}
 		}},
-		{"uppercase and invalid names are rejected", func(_ *testing.T, _ string) []resource.TestStep {
+		{"invalid names and comments are rejected", func(_ *testing.T, name string) []resource.TestStep {
 			cfg := func(n string) string {
 				return te.RenderConfig(fmt.Sprintf(`
 					resource "proxmox_cluster_firewall_security_group" "test" {
@@ -410,10 +410,30 @@ func TestAccResourceClusterFirewallSecurityGroup(t *testing.T) {
 					}`, n))
 			}
 
+			commentCfg := func(groupComment, ruleComment string) string {
+				return te.RenderConfig(fmt.Sprintf(`
+					resource "proxmox_cluster_firewall_security_group" "test" {
+						name    = %q
+						comment = %q
+
+						rule {
+							type    = "in"
+							action  = "ACCEPT"
+							macro   = "SSH"
+							comment = %q
+						}
+					}`, name, groupComment, ruleComment))
+			}
+
 			return []resource.TestStep{
 				{Config: cfg("WebServers"), PlanOnly: true, ExpectError: regexp.MustCompile(`must be lowercase`)},
 				{Config: cfg("1web"), PlanOnly: true, ExpectError: regexp.MustCompile(`must start with a letter`)},
 				{Config: cfg("a-name-way-too-long-for-pve"), PlanOnly: true, ExpectError: regexp.MustCompile(`length`)},
+				// PVE trims comments and does not store a rule comment of "-" as written.
+				{Config: commentCfg("note ", "ok"), PlanOnly: true, ExpectError: regexp.MustCompile(`must not end with whitespace`)},
+				{Config: commentCfg("   ", "ok"), PlanOnly: true, ExpectError: regexp.MustCompile(`must not start with whitespace`)},
+				{Config: commentCfg("ok", " note"), PlanOnly: true, ExpectError: regexp.MustCompile(`must not start with whitespace`)},
+				{Config: commentCfg("ok", "-"), PlanOnly: true, ExpectError: regexp.MustCompile(`value must be none of`)},
 			}
 		}},
 		{"moved from the SDK resource without changes", func(_ *testing.T, name string) []resource.TestStep {

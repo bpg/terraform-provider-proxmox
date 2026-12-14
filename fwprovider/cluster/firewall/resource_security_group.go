@@ -26,6 +26,7 @@ import (
 
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/attribute"
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/config"
+	"github.com/bpg/terraform-provider-proxmox/fwprovider/validators"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/api"
 	clusterfirewall "github.com/bpg/terraform-provider-proxmox/proxmox/cluster/firewall"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/firewall"
@@ -114,7 +115,11 @@ func (r *securityGroupResource) Schema(
 					lowercaseValidator{},
 				},
 			},
-			"comment": optionalString("Security group comment."),
+			"comment": schema.StringAttribute{
+				Description: "Security group comment. Must not start or end with whitespace, because PVE trims comments.",
+				Optional:    true,
+				Validators:  []validator.String{validators.NonEmptyString()},
+			},
 		},
 		Blocks: map[string]schema.Block{
 			"rule": schema.ListNestedBlock{
@@ -135,7 +140,15 @@ func (r *securityGroupResource) Schema(
 							Required:    true,
 							Validators:  []validator.String{stringvalidator.OneOf("in", "out", "forward")},
 						},
-						"comment": optionalString("Rule comment."),
+						"comment": schema.StringAttribute{
+							Description: "Rule comment. Must not start or end with whitespace, or be `-`, because PVE does " +
+								"not store such comments as written.",
+							Optional: true,
+							Validators: []validator.String{
+								validators.NonEmptyString(),
+								stringvalidator.NoneOf("-"),
+							},
+						},
 						"dest": optionalString("Restrict packet destination address. This can refer to a single IP " +
 							"address, an IP set ('+ipsetname') or an IP alias definition. You can also specify an address " +
 							"range like '20.34.101.207-201.3.9.99', or a list of IP addresses and networks (entries are " +

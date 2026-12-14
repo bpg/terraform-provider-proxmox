@@ -52,7 +52,7 @@ resource "proxmox_cluster_firewall_security_group" "webserver" {
 
 ### Optional
 
-- `comment` (String) Security group comment.
+- `comment` (String) Security group comment. Must not start or end with whitespace, because PVE trims comments.
 - `rule` (Block List) Firewall rule, in evaluation order (multiple blocks supported). (see [below for nested schema](#nestedblock--rule))
 
 ### Read-Only
@@ -69,7 +69,7 @@ Required:
 
 Optional:
 
-- `comment` (String) Rule comment.
+- `comment` (String) Rule comment. Must not start or end with whitespace, or be `-`, because PVE does not store such comments as written.
 - `dest` (String) Restrict packet destination address. This can refer to a single IP address, an IP set ('+ipsetname') or an IP alias definition. You can also specify an address range like '20.34.101.207-201.3.9.99', or a list of IP addresses and networks (entries are separated by comma). Please do not mix IPv4 and IPv6 addresses inside such lists.
 - `dport` (String) Restrict TCP/UDP destination port. You can use service names or simple numbers (0-65535), as defined in '/etc/services'. Port ranges can be specified with '\d+:\d+', for example '80:85', and you can use comma separated list to match several ports or ranges.
 - `enabled` (Boolean) Enable this rule. Defaults to `true`.
