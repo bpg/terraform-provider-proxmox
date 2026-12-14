@@ -78,7 +78,7 @@ func (r *acmePluginResource) Schema(
 				Description: "DNS plugin data (write-only).",
 				MarkdownDescription: "DNS plugin data, supplied as a [write-only argument](https://developer.hashicorp.com/terraform/language/resources/ephemeral/write-only) " +
 					"so credentials are never stored in Terraform state. Requires Terraform 1.11+. Mutually exclusive with `data`. " +
-					"Must be configured with `data_wo_version`, which also signals when this argument is removed.",
+					"A rotation or removal is only detected when `data_wo_version` is set.",
 				Optional:    true,
 				WriteOnly:   true,
 				Sensitive:   true,
@@ -86,8 +86,8 @@ func (r *acmePluginResource) Schema(
 			},
 			"data_wo_version": schema.Int64Attribute{
 				Description: "Version counter for data_wo.",
-				MarkdownDescription: "Required with `data_wo`. Because write-only values are not stored in state, Terraform cannot " +
-					"detect when `data_wo` changes; increment this value to signal a rotation and force the new `data_wo` to be sent. " +
+				MarkdownDescription: "Version counter for `data_wo`. Because write-only values are not stored in state, Terraform cannot " +
+					"detect when `data_wo` changes. Increment this value to signal a rotation and force the new `data_wo` to be sent. " +
 					"Removing both arguments signals that the DNS plugin data should be deleted.",
 				Optional: true,
 				Validators: []validator.Int64{
@@ -155,10 +155,6 @@ func (r *acmePluginResource) ConfigValidators(_ context.Context) []resource.Conf
 			path.MatchRoot("data"),
 			path.MatchRoot("data_wo"),
 		),
-		resourcevalidator.RequiredTogether(
-			path.MatchRoot("data_wo"),
-			path.MatchRoot("data_wo_version"),
-		),
 	}
 }
 
@@ -179,19 +175,6 @@ func (r *acmePluginResource) Create(ctx context.Context, req resource.CreateRequ
 
 	if resp.Diagnostics.HasError() {
 		return
-	}
-
-	if !dataWO.IsNull() && plan.DataWOVersion.IsNull() {
-		resp.Diagnostics.AddError(
-			"Missing ACME DNS Plugin Write-Only Version",
-			"`data_wo_version` must be configured whenever `data_wo` is set.",
-		)
-
-		return
-	}
-
-	if !dataWO.IsNull() {
-		plan.Data = types.MapNull(types.StringType)
 	}
 
 	createRequest := &plugins.ACMEPluginsCreateRequestBody{}
@@ -317,19 +300,6 @@ func (r *acmePluginResource) Update(ctx context.Context, req resource.UpdateRequ
 
 	if resp.Diagnostics.HasError() {
 		return
-	}
-
-	if !dataWO.IsNull() && plan.DataWOVersion.IsNull() {
-		resp.Diagnostics.AddError(
-			"Missing ACME DNS Plugin Write-Only Version",
-			"`data_wo_version` must be configured whenever `data_wo` is set.",
-		)
-
-		return
-	}
-
-	if !dataWO.IsNull() {
-		plan.Data = types.MapNull(types.StringType)
 	}
 
 	updateRequest := &plugins.ACMEPluginsUpdateRequestBody{}
