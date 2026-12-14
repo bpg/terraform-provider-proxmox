@@ -324,7 +324,19 @@ func (r *securityGroupResource) ImportState(
 	req resource.ImportStateRequest,
 	resp *resource.ImportStateResponse,
 ) {
-	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+	var m securityGroupModel
+
+	found := r.read(ctx, req.ID, &m, nil, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if !found {
+		resp.Diagnostics.AddError("Security Group Not Found", fmt.Sprintf("Security group %q was not found.", req.ID))
+		return
+	}
+
+	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }
 
 func (r *securityGroupResource) MoveState(_ context.Context) []resource.StateMover {

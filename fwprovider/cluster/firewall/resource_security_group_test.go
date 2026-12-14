@@ -166,6 +166,12 @@ func TestAccResourceClusterFirewallSecurityGroup(t *testing.T) {
 					ImportStateId:     name,
 					ImportStateVerify: true,
 				},
+				{
+					ResourceName:  sgResource,
+					ImportState:   true,
+					ImportStateId: name + "missing",
+					ExpectError:   regexp.MustCompile(`Security Group Not Found`),
+				},
 			}
 		}},
 		{"rename in place keeps the rules", func(_ *testing.T, name string) []resource.TestStep {
