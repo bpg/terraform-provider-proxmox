@@ -1843,6 +1843,75 @@ func TestAccResourceVMCloneClearUserDataFileID(t *testing.T) {
 	})
 }
 
+func TestAccResourceVMSparseNetworkDevices(t *testing.T) {
+	t.Parallel()
+
+	te := InitEnvironment(t)
+	const addr = "proxmox_virtual_environment_vm.sparse"
+
+	step := func(queues int) resource.TestStep {
+		return resource.TestStep{
+			Config: te.RenderConfig(fmt.Sprintf(`
+				resource "proxmox_virtual_environment_vm" "sparse" {
+					node_name = "{{.NodeName}}"
+					name      = "test-sparse-network"
+					started   = false
+					on_boot   = false
+					boot_order = ["net1"]
+
+					network_device {
+						enabled = false
+					}
+
+					network_device {
+						bridge       = "vmbr0"
+						disconnected = true
+						queues       = %d
+					}
+				}`, queues)),
+			Check: resource.ComposeTestCheckFunc(
+				resource.TestCheckResourceAttr(addr, "network_device.0.enabled", "false"),
+				resource.TestCheckResourceAttr(addr, "network_device.1.queues", strconv.Itoa(queues)),
+				func(s *terraform.State) error {
+					rs, ok := s.RootModule().Resources[addr]
+					if !ok {
+						return fmt.Errorf("resource %q missing from state", addr)
+					}
+
+					id, err := strconv.Atoi(rs.Primary.Attributes["vm_id"])
+					if err != nil {
+						return fmt.Errorf("parsing VM ID: %w", err)
+					}
+
+					cfg, err := te.NodeClient().VM(id).GetVM(t.Context())
+					if err != nil {
+						return fmt.Errorf("reading VM configuration: %w", err)
+					}
+
+					net1 := cfg.NetworkDevices["net1"]
+					if cfg.NetworkDevices["net0"] != nil || net1 == nil {
+						return errors.New("expected net1 with no net0")
+					}
+
+					if queues > 0 && (net1.Queues == nil || *net1.Queues != queues) {
+						return fmt.Errorf("expected %d queues on net1", queues)
+					}
+
+					return nil
+				},
+			),
+			ConfigPlanChecks: resource.ConfigPlanChecks{
+				PostApplyPostRefresh: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+			},
+		}
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		Steps:                    []resource.TestStep{step(0), step(2)},
+	})
+}
+
 func TestAccResourceVMNetwork(t *testing.T) {
 	te := InitEnvironment(t)
 	imageFileID := te.DownloadCloudImage()
