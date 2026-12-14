@@ -206,6 +206,43 @@ func TestAccResourceClusterFirewallSecurityGroup(t *testing.T) {
 				},
 			}
 		}},
+		{"rename is kept when a later rule call fails", func(_ *testing.T, name string) []resource.TestStep {
+			renamed := name + "x"
+			cfg := func(group, dport string) string {
+				return te.RenderConfig(fmt.Sprintf(`
+					resource "proxmox_cluster_firewall_security_group" "test" {
+						name = %q
+
+						rule {
+							type   = "in"
+							action = "ACCEPT"
+							proto  = "tcp"
+							dport  = %q
+						}
+					}`, group, dport))
+			}
+
+			return []resource.TestStep{
+				{Config: cfg(name, "22")},
+				{
+					// PVE rejects the unknown service name after the rename has gone through.
+					Config:      cfg(renamed, "nosuchservice"),
+					ExpectError: regexp.MustCompile(`(?i)unable\s+to\s+update\s+rules`),
+				},
+				{
+					Config: cfg(renamed, "443"),
+					ConfigPlanChecks: resource.ConfigPlanChecks{
+						PreApply: []plancheck.PlanCheck{
+							plancheck.ExpectResourceAction(sgResource, plancheck.ResourceActionUpdate),
+						},
+					},
+					Check: resource.ComposeTestCheckFunc(
+						test.ResourceAttributes(sgResource, map[string]string{"id": renamed, "name": renamed}),
+						checkGroupRules(te, renamed, []string{"in ACCEPT dport=443 proto=tcp enable=1"}),
+					),
+				},
+			}
+		}},
 		{"minimal group, then add and clear optional fields", func(_ *testing.T, name string) []resource.TestStep {
 			minimal := te.RenderConfig(fmt.Sprintf(`
 				resource "proxmox_cluster_firewall_security_group" "test" {

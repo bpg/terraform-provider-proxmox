@@ -274,6 +274,10 @@ func (r *securityGroupResource) Update(ctx context.Context, req resource.UpdateR
 			resp.Diagnostics.AddError(fmt.Sprintf("Unable to Update Security Group %q", oldName), err.Error())
 			return
 		}
+
+		// Track the new name before touching rules, so a failed rule call doesn't leave state pointing at the old one.
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), newName)...)
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("name"), newName)...)
 	}
 
 	r.applyAndRead(ctx, newName, &plan, &resp.State, &resp.Diagnostics)
