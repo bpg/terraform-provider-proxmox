@@ -674,13 +674,42 @@ func newVolume(datastoreID string, sizeGB int64) string {
 // pathInDatastoreConfigured reports whether the configuration sets path_in_datastore for the disk on
 // iface. An unknown path counts as set.
 func pathInDatastoreConfigured(config cty.Value, iface string) bool {
-	if config.IsNull() || !config.IsKnown() || !config.Type().IsObjectType() || !config.Type().HasAttribute(MkDisk) {
+	_, configured := configuredPathInDatastore(config, iface)
+
+	return configured
+}
+
+// PathInDatastoreChanged reports whether the configuration sets path_in_datastore for the disk on iface to another
+// volume than oldDisk's, so the update attaches that volume in place of oldDisk's.
+func PathInDatastoreChanged(d *schema.ResourceData, iface string, oldDisk *vms.CustomStorageDevice) bool {
+	return pathInDatastoreChanged(d.GetRawConfig(), iface, oldDisk)
+}
+
+func pathInDatastoreChanged(config cty.Value, iface string, oldDisk *vms.CustomStorageDevice) bool {
+	if oldDisk == nil {
 		return false
+	}
+
+	path, configured := configuredPathInDatastore(config, iface)
+	if !configured {
+		return false
+	}
+
+	oldPath := oldDisk.PathInDatastore()
+
+	return oldPath == nil || path != *oldPath
+}
+
+// configuredPathInDatastore returns the path_in_datastore the configuration sets for the disk on iface, and whether
+// it sets one. An empty path counts as not set. An unknown path counts as set and is returned as an empty string.
+func configuredPathInDatastore(config cty.Value, iface string) (string, bool) {
+	if config.IsNull() || !config.IsKnown() || !config.Type().IsObjectType() || !config.Type().HasAttribute(MkDisk) {
+		return "", false
 	}
 
 	disks := config.GetAttr(MkDisk)
 	if disks.IsNull() || !disks.IsKnown() {
-		return false
+		return "", false
 	}
 
 	for _, block := range disks.AsValueSlice() {
@@ -694,15 +723,22 @@ func pathInDatastoreConfigured(config cty.Value, iface string) bool {
 		}
 
 		if !block.Type().HasAttribute(mkDiskPathInDatastore) {
-			return false
+			return "", false
 		}
 
 		path, _ := block.GetAttr(mkDiskPathInDatastore).Unmark()
+		if path.IsNull() {
+			return "", false
+		}
 
-		return !path.IsNull()
+		if !path.IsKnown() {
+			return "", true
+		}
+
+		return path.AsString(), path.AsString() != ""
 	}
 
-	return false
+	return "", false
 }
 
 // Update updates the disk configuration of a VM.
@@ -752,18 +788,28 @@ func Update(
 					}
 				}
 			case currentDisks[iface] != nil:
-				if oldDisks[iface].Equals(disk) {
+				// A configured path_in_datastore that differs from the state attaches that volume in place of the
+				// current one. PVE detaches the current volume without deleting it.
+				volumeChanged := disk != nil && pathInDatastoreChanged(config, iface, oldDisks[iface])
+
+				if !volumeChanged && oldDisks[iface].Equals(disk) {
 					// Disk hasn't changed, skip update
 					continue
 				}
 
 				// move_disk and resize apply this change. Re-sending the options of a running VM's disk can store them
 				// as a pending change that still references the source volume, which the move deletes.
-				if OnlyLocationOrSizeChanged(oldDisks[iface], disk) && !ptr.Eq(oldDisks[iface].DatastoreID, disk.DatastoreID) {
+				if !volumeChanged && OnlyLocationOrSizeChanged(oldDisks[iface], disk) &&
+					!ptr.Eq(oldDisks[iface].DatastoreID, disk.DatastoreID) {
 					continue
 				}
 				// update existing disk
 				tmp = currentDisks[iface]
+
+				if volumeChanged {
+					tmp.FileVolume = disk.FileVolume
+				}
+
 				// Never re-emit format= for an existing volume. UnmarshalJSON
 				// derives Format from the file extension when PVE omits the
 				// qualifier (which it does for normalised volumes), so leaving

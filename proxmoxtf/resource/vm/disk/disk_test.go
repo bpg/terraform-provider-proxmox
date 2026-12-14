@@ -1320,3 +1320,142 @@ func TestWithNewVolume(t *testing.T) {
 	noSize := &vms.CustomStorageDevice{FileVolume: "local-lvm:vm-100-disk-2", DatastoreID: &datastoreID}
 	require.Same(t, noSize, withNewVolume(noSize))
 }
+
+// TestDiskPathInDatastoreChange verifies that a configured path_in_datastore that differs from the state is planned
+// and attaches that volume, while reordered disks without a path change are still suppressed.
+func TestDiskPathInDatastoreChange(t *testing.T) {
+	t.Parallel()
+
+	diskOn := func(datastoreID, iface, path string) map[string]any {
+		return map[string]any{
+			mkDiskInterface:       iface,
+			mkDiskDatastoreID:     datastoreID,
+			mkDiskSize:            1,
+			mkDiskPathInDatastore: path,
+		}
+	}
+
+	disk := func(iface, path string) map[string]any {
+		return diskOn("local-lvm", iface, path)
+	}
+
+	prior := schema.TestResourceDataRaw(t, Schema(), map[string]any{
+		MkDisk: []any{disk("scsi0", "vm-100-disk-0"), disk("scsi1", "vm-100-disk-1")},
+	})
+	prior.SetId("100")
+	priorState := prior.State()
+
+	currentDisks := func() vms.CustomStorageDevices {
+		return vms.CustomStorageDevices{
+			"scsi0": &vms.CustomStorageDevice{FileVolume: "local-lvm:vm-100-disk-0", Size: types.DiskSizeFromGigabytes(1)},
+			"scsi1": &vms.CustomStorageDevice{FileVolume: "local-lvm:vm-100-disk-1", Size: types.DiskSizeFromGigabytes(1)},
+		}
+	}
+
+	// rawDisk builds a disk block of the raw configuration, a nil path leaves path_in_datastore out.
+	rawDisk := func(iface string, path *string) cty.Value {
+		p := cty.NullVal(cty.String)
+		if path != nil {
+			p = cty.StringVal(*path)
+		}
+
+		return cty.ObjectVal(map[string]cty.Value{mkDiskInterface: cty.StringVal(iface), mkDiskPathInDatastore: p})
+	}
+
+	str := func(s string) *string { return &s }
+
+	tests := []struct {
+		name       string
+		disks      []map[string]any
+		raw        []cty.Value
+		wantChange bool
+		wantVolume map[string]string
+	}{
+		{
+			name:       "path changed to another volume",
+			disks:      []map[string]any{disk("scsi0", "vm-100-disk-7"), disk("scsi1", "")},
+			raw:        []cty.Value{rawDisk("scsi0", str("vm-100-disk-7")), rawDisk("scsi1", nil)},
+			wantChange: true,
+			wantVolume: map[string]string{"scsi0": "local-lvm:vm-100-disk-7"},
+		},
+		{
+			name:  "disks reordered, path not set",
+			disks: []map[string]any{disk("scsi1", ""), disk("scsi0", "")},
+			raw:   []cty.Value{rawDisk("scsi1", nil), rawDisk("scsi0", nil)},
+		},
+		{
+			name:  "disks reordered, path set to the current volume",
+			disks: []map[string]any{disk("scsi1", "vm-100-disk-1"), disk("scsi0", "vm-100-disk-0")},
+			raw:   []cty.Value{rawDisk("scsi1", str("vm-100-disk-1")), rawDisk("scsi0", str("vm-100-disk-0"))},
+		},
+		{
+			name:  "disks reordered, path set to an empty string",
+			disks: []map[string]any{disk("scsi1", ""), disk("scsi0", "")},
+			raw:   []cty.Value{rawDisk("scsi1", str("")), rawDisk("scsi0", str(""))},
+		},
+		{
+			// move_disk applies a datastore change, the config update must not send the volume on the new datastore
+			name:       "datastore changed, path set to the current volume",
+			disks:      []map[string]any{diskOn("tank", "scsi0", "vm-100-disk-0"), disk("scsi1", "")},
+			raw:        []cty.Value{rawDisk("scsi0", str("vm-100-disk-0")), rawDisk("scsi1", nil)},
+			wantChange: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			state := priorState.DeepCopy()
+			state.RawConfig = cty.ObjectVal(map[string]cty.Value{MkDisk: cty.ListVal(tt.raw)})
+
+			disks := make([]any, 0, len(tt.disks))
+
+			for _, d := range tt.disks {
+				if d[mkDiskPathInDatastore] == "" {
+					delete(d, mkDiskPathInDatastore)
+				}
+
+				disks = append(disks, d)
+			}
+
+			sm := schema.InternalMap(Schema())
+
+			diff, err := sm.Diff(context.Background(), state, terraform.NewResourceConfigRaw(map[string]any{
+				MkDisk: disks,
+			}), nil, nil, true)
+			require.NoError(t, err)
+
+			if !tt.wantChange {
+				require.True(t, diff == nil || diff.Empty(), "unexpected diff: %v", diff)
+
+				return
+			}
+
+			require.False(t, diff == nil || diff.Empty(), "path_in_datastore change was suppressed")
+
+			d, err := sm.Data(state, diff)
+			require.NoError(t, err)
+
+			planDisks, err := GetDiskDeviceObjects(d, nil, nil)
+			require.NoError(t, err)
+
+			updateBody := &vms.UpdateRequestBody{}
+
+			_, diags := Update(context.Background(), nil, "test-node", 100, d, planDisks, currentDisks(), updateBody)
+			require.False(t, diags.HasError())
+
+			for _, iface := range []string{"scsi0", "scsi1"} {
+				volume, ok := tt.wantVolume[iface]
+				if !ok {
+					require.NotContains(t, updateBody.CustomStorageDevices, iface, "disk must not be sent")
+
+					continue
+				}
+
+				require.Contains(t, updateBody.CustomStorageDevices, iface)
+				require.Equal(t, volume, updateBody.CustomStorageDevices[iface].FileVolume)
+			}
+		})
+	}
+}

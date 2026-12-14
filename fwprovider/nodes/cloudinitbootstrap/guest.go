@@ -111,6 +111,82 @@ func isPermanentAgentError(err error) bool {
 	return strings.Contains(err.Error(), "No QEMU guest agent configured")
 }
 
+// agentFileHint explains a guest that refuses to let the agent read cloud-init's result, as RHEL-family images do by
+// default. The errors stay retried: both show up briefly on a working guest, until user_data restarts the agent.
+func agentFileHint(err error) string {
+	msg := err.Error()
+
+	switch {
+	// qemu-ga's wording for a command left out of --allow-rpcs or listed in block-rpcs, in every version.
+	case strings.Contains(msg, "has been disabled"):
+		return ". The guest agent refuses the file commands this resource reads cloud-init's result with. Allow " +
+			"guest-file-open, guest-file-read and guest-file-close in the guest: RHEL-family images block them in " +
+			"/etc/sysconfig/qemu-ga (FILTER_RPC_ARGS, or BLOCK_RPCS or BLACKLIST_RPC on older versions), other images may " +
+			"with block-rpcs in /etc/qemu/qemu-ga.conf. The resource documentation has a user_data example for RHEL-family images"
+	case strings.Contains(msg, "Permission denied"):
+		return ". On SELinux guests (RHEL family), the guest agent may not read " + cloudInitResultPath + " until " +
+			"`setsebool -P virt_qemu_ga_read_nonsecurity_files on` is run in the guest. The resource documentation has " +
+			"a user_data example for RHEL-family images"
+	default:
+		return ""
+	}
+}
+
+var errStillRunning = errors.New("the VM is still running")
+
+// waitForGuestPowerOff polls the VM until the guest powers itself off. A stop while a lock is set (a stop-mode backup, a
+// migration) is Proxmox's doing, not the guest's, so it doesn't count.
+func waitForGuestPowerOff(ctx context.Context, vm *vms.Client, timeout time.Duration) error {
+	pollCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	var lastErr error
+
+	op := retry.NewPollOperation("guest power-off",
+		retry.WithBaseDelay(cloudInitPollInterval),
+		// PVE reports a deleted VM as a 500, which would otherwise be retried until the timeout.
+		retry.WithRetryIf(func(err error) bool {
+			return !isPermanentAgentError(err) && !errors.Is(err, api.ErrResourceDoesNotExist)
+		}),
+	)
+
+	err := op.DoPoll(pollCtx, func() error {
+		status, err := vm.GetVMStatus(pollCtx)
+
+		switch {
+		case err != nil:
+			// Not the deadline that cut the last request short.
+			if pollCtx.Err() == nil {
+				lastErr = err
+			}
+		case status.Status != "stopped" || status.Lock != nil && *status.Lock != "":
+			lastErr, err = nil, errStillRunning
+		default:
+			return nil
+		}
+
+		tflog.Debug(ctx, "waiting for the guest to power off", map[string]any{"vm_id": vm.VMID, "error": err.Error()})
+
+		return err
+	})
+
+	switch {
+	case err == nil:
+		return nil
+	case ctx.Err() != nil:
+		return fmt.Errorf("cancelled while waiting for the guest to power off: %w", ctx.Err())
+	case pollCtx.Err() != nil && lastErr != nil:
+		return fmt.Errorf("timed out after %s waiting for the guest to power off (last error: %w)", timeout, lastErr)
+	case pollCtx.Err() != nil:
+		return fmt.Errorf("timed out after %s waiting for the guest to power off. user_data must end by powering the "+
+			"guest off (cloud-init: power_state with mode: poweroff; cloudbase-init: a script that runs shutdown /s). If "+
+			"an earlier apply reported \"Unable to Remove Seed ISO\", the VM was bootstrapped already and won't power off "+
+			"again: don't replace it, remove the seed ISO and start the VM by hand, then run untaint on this resource", timeout)
+	default:
+		return fmt.Errorf("unable to read the status of VM %d: %w", vm.VMID, err)
+	}
+}
+
 // waitForCloudInit polls the guest until cloud-init has written its result file.
 func waitForCloudInit(ctx context.Context, vm *vms.Client, timeout time.Duration) error {
 	pollCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -155,7 +231,7 @@ func waitForCloudInit(ctx context.Context, vm *vms.Client, timeout time.Duration
 		return fmt.Errorf("timed out after %s waiting for cloud-init to finish: the guest agent never answered (last "+
 			"error: %w). Check that qemu-guest-agent is installed and started in the guest, e.g. by user_data", timeout, lastErr)
 	case pollCtx.Err() != nil:
-		return fmt.Errorf("timed out after %s waiting for cloud-init to finish (last error: %w)", timeout, lastErr)
+		return fmt.Errorf("timed out after %s waiting for cloud-init to finish (last error: %w)%s", timeout, lastErr, agentFileHint(lastErr))
 	default:
 		return fmt.Errorf("unable to read the cloud-init result: %w", err)
 	}

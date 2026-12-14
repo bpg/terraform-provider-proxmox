@@ -42,7 +42,7 @@ resource "proxmox_virtual_environment_file" "ubuntu_container_template" {
   node_name    = "pve"
 
   source_file {
-    path = "https://cloud-images.ubuntu.com/jammy/20230929/jammy-server-cloudimg-amd64-disk-kvm.img"
+    path = "https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64-disk-kvm.img"
   }
 }
 ```
@@ -54,7 +54,7 @@ resource "proxmox_virtual_environment_file" "ubuntu_container_template" {
   node_name    = "pve"
 
   source_file {
-    path = "https://cloud-images.ubuntu.com/jammy/20230929/jammy-server-cloudimg-amd64-disk-kvm.img"
+    path = "https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64-disk-kvm.img"
   }
 }
 ```
