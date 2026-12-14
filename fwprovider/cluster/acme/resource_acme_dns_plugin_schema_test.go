@@ -33,6 +33,10 @@ func TestACMEPluginCredentialAttributesAreProtected(t *testing.T) {
 			require.True(t, ok)
 			require.True(t, dataWO.WriteOnly)
 			require.True(t, dataWO.Sensitive)
+
+			dataWOVersion, ok := resp.Schema.Attributes["data_wo_version"].(schema.Int64Attribute)
+			require.True(t, ok)
+			require.True(t, dataWOVersion.Optional)
 		})
 	}
 }

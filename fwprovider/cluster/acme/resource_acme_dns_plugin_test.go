@@ -198,7 +198,7 @@ func TestAccResourceACMEDNSPluginWriteOnly(t *testing.T) {
 		name string
 		step []resource.TestStep
 	}{
-		{"data_wo keeps secrets out of state", []resource.TestStep{
+		{"data_wo without version keeps secrets out of state", []resource.TestStep{
 			{
 				Config: te.RenderConfig(`
 					resource "proxmox_acme_dns_plugin" "test_plugin_wo" {
@@ -208,7 +208,6 @@ func TestAccResourceACMEDNSPluginWriteOnly(t *testing.T) {
 							"CF_API_EMAIL" = "test@example.com"
 							"CF_API_KEY"   = "test-api-key"
 						}
-						data_wo_version = 1
 					}`),
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(
