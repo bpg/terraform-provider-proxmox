@@ -13,6 +13,7 @@ package firewall_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -25,6 +26,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/test"
+	"github.com/bpg/terraform-provider-proxmox/proxmox/api"
 	clusterfirewall "github.com/bpg/terraform-provider-proxmox/proxmox/cluster/firewall"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/firewall"
 	proxmoxtypes "github.com/bpg/terraform-provider-proxmox/proxmox/types"
@@ -413,6 +415,27 @@ func TestAccResourceClusterFirewallSecurityGroup(t *testing.T) {
 				Steps:                    tt.steps(t, name),
 			})
 		})
+	}
+}
+
+// TestAccClusterFirewallSecurityGroupNotFound checks that the API client reports a missing group as
+// api.ErrResourceDoesNotExist, which Read and Delete rely on.
+func TestAccClusterFirewallSecurityGroupNotFound(t *testing.T) {
+	t.Parallel()
+
+	te := test.InitEnvironment(t)
+	ctx := context.Background()
+	fw := te.ClusterClient().Firewall()
+	name := randomGroupName()
+
+	_, err := fw.SecurityGroup(name).ListRules(ctx)
+	if !errors.Is(err, api.ErrResourceDoesNotExist) {
+		t.Errorf("listing rules of missing group: want ErrResourceDoesNotExist, got %v", err)
+	}
+
+	err = fw.DeleteGroup(ctx, name)
+	if !errors.Is(err, api.ErrResourceDoesNotExist) {
+		t.Errorf("deleting missing group: want ErrResourceDoesNotExist, got %v", err)
 	}
 }
 

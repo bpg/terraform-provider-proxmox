@@ -297,7 +297,7 @@ func (r *securityGroupResource) Delete(ctx context.Context, req resource.DeleteR
 	// PVE refuses to delete a group that still has rules, including ones added outside Terraform.
 	current, err := readRules(ctx, rules)
 	if err != nil {
-		if isGroupNotFound(err) {
+		if errors.Is(err, api.ErrResourceDoesNotExist) {
 			return
 		}
 
@@ -313,7 +313,7 @@ func (r *securityGroupResource) Delete(ctx context.Context, req resource.DeleteR
 	}
 
 	err = r.client.DeleteGroup(ctx, name)
-	if err != nil && !isGroupNotFound(err) {
+	if err != nil && !errors.Is(err, api.ErrResourceDoesNotExist) {
 		resp.Diagnostics.AddError(fmt.Sprintf("Unable to Delete Security Group %q", name), err.Error())
 	}
 }
@@ -418,7 +418,7 @@ func (r *securityGroupResource) read(
 
 	rules, err := readRules(ctx, r.client.SecurityGroup(name))
 	if err != nil {
-		if isGroupNotFound(err) {
+		if errors.Is(err, api.ErrResourceDoesNotExist) {
 			return false
 		}
 
@@ -479,12 +479,6 @@ func applyRuleOps(ctx context.Context, api firewall.Rule, ops []ruleOp) error {
 	}
 
 	return nil
-}
-
-// isGroupNotFound matches PVE's "no such security group '<name>'", which the API client doesn't classify as
-// ErrResourceDoesNotExist.
-func isGroupNotFound(err error) bool {
-	return errors.Is(err, api.ErrResourceDoesNotExist) || strings.Contains(err.Error(), "no such security group")
 }
 
 // sdkSecurityGroupState is the state JSON of proxmox_virtual_environment_cluster_firewall_security_group. Its rule
