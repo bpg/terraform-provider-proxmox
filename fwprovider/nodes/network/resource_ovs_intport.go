@@ -286,13 +286,12 @@ func (r *ovsIntPortResource) Create(ctx context.Context, req resource.CreateRequ
 	}
 }
 
-// read reads the interface. A list miss is confirmed with the interface's own GET (ADR-005, "Confirming Resource
-// Absence"); false means the interface does not exist, a failed request is reported as a diagnostic.
+// read reads the interface. False means the interface does not exist; a failed request is reported as a diagnostic.
 func (r *ovsIntPortResource) read(ctx context.Context, model *ovsIntPortResourceModel, diags *diag.Diagnostics) bool {
 	name := model.Name.ValueString()
 	summary := fmt.Sprintf("Unable to Read OVS Internal Port %q", name)
 
-	iface := lookupNetworkInterface(ctx, r.client, model.NodeName.ValueString(), name, summary, diags)
+	iface := findNetworkInterface(ctx, r.client, model.NodeName.ValueString(), name, summary, diags)
 	if iface == nil {
 		return false
 	}

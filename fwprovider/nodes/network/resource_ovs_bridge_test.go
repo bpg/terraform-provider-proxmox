@@ -45,6 +45,22 @@ func TestAccResourceOVSBridge(t *testing.T) {
 	ipV4cidr1 := fmt.Sprintf("%s/24", gofakeit.IPv4Address())
 	ipV4cidr2 := fmt.Sprintf("%s/24", gofakeit.IPv4Address())
 
+	withOptionals := func(ovsOptions string) string {
+		return te.RenderConfig(fmt.Sprintf(`
+		resource "proxmox_network_ovs_bridge" "test" {
+			address        = "%s"
+			address6       = "fd00:a1::1/64"
+			comment        = "created by terraform"
+			gateway6       = "fd00:a1::fe"
+			mtu            = 1400
+			name           = "%s"
+			node_name      = "{{.NodeName}}"
+			ovs_options    = "%s"
+			timeout_reload = 60
+		}
+		`, ipV4cidr1, iface, ovsOptions))
+	}
+
 	steps := []resource.TestStep{
 		// Step 1: Create with no ports
 		{
@@ -70,27 +86,33 @@ func TestAccResourceOVSBridge(t *testing.T) {
 				}),
 			),
 		},
-		// Step 2: Add address, comment, mtu and ovs_options
+		// Step 2: Add addresses, comment, mtu and ovs_options
 		{
-			Config: te.RenderConfig(fmt.Sprintf(`
-			resource "proxmox_network_ovs_bridge" "test" {
-				address        = "%s"
-				comment        = "created by terraform"
-				mtu            = 1500
-				name           = "%s"
-				node_name      = "{{.NodeName}}"
-				ovs_options    = "rstp_enable=true"
-				timeout_reload = 60
-			}
-			`, ipV4cidr1, iface)),
+			Config: withOptionals("rstp_enable=true mcast_snooping_enable=true"),
 			Check: test.ResourceAttributes(accTestOVSBridgeName, map[string]string{
 				"address":     ipV4cidr1,
+				"address6":    "fd00:a1::1/64",
+				"gateway6":    "fd00:a1::fe",
 				"comment":     "created by terraform",
-				"mtu":         "1500",
-				"ovs_options": "rstp_enable=true",
+				"mtu":         "1400",
+				"ovs_options": "rstp_enable=true mcast_snooping_enable=true",
 			}),
 		},
-		// Step 3: Change address, remove comment, mtu and ovs_options
+		// Step 3: Import with the optional attributes set
+		{
+			ResourceName:            accTestOVSBridgeName,
+			ImportState:             true,
+			ImportStateVerify:       true,
+			ImportStateVerifyIgnore: []string{"timeout_reload"},
+		},
+		// Step 4: The same ovs_options in another order
+		{
+			Config: withOptionals("mcast_snooping_enable=true rstp_enable=true"),
+			Check: test.ResourceAttributes(accTestOVSBridgeName, map[string]string{
+				"ovs_options": "mcast_snooping_enable=true rstp_enable=true",
+			}),
+		},
+		// Step 5: Change address, remove the other optional attributes
 		{
 			Config: te.RenderConfig(fmt.Sprintf(`
 			resource "proxmox_network_ovs_bridge" "test" {
@@ -107,7 +129,9 @@ func TestAccResourceOVSBridge(t *testing.T) {
 					"autostart": "false",
 				}),
 				test.NoResourceAttributesSet(accTestOVSBridgeName, []string{
+					"address6",
 					"comment",
+					"gateway6",
 					"mtu",
 					"ovs_options",
 				}),
@@ -117,7 +141,7 @@ func TestAccResourceOVSBridge(t *testing.T) {
 
 	if port != "" {
 		steps = append(steps,
-			// Step 4: Attach a port
+			// Step 6: Attach a port
 			resource.TestStep{
 				Config: te.RenderConfig(fmt.Sprintf(`
 				resource "proxmox_network_ovs_bridge" "test" {
@@ -132,7 +156,7 @@ func TestAccResourceOVSBridge(t *testing.T) {
 					"ports.0": port,
 				}),
 			},
-			// Step 5: Explicitly remove all ports
+			// Step 7: Explicitly remove all ports
 			resource.TestStep{
 				Config: te.RenderConfig(fmt.Sprintf(`
 				resource "proxmox_network_ovs_bridge" "test" {
@@ -322,6 +346,13 @@ func TestAccResourceOVSBridgePortsWithAttached(t *testing.T) {
 					comment = "updated by terraform"
 				`, port)),
 				PlanOnly: true,
+			},
+			// Import reads only the owned port into `ports`.
+			{
+				ResourceName:            accTestOVSBridgeName,
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"timeout_reload"},
 			},
 			// Removing the owned port keeps the attached interfaces.
 			{

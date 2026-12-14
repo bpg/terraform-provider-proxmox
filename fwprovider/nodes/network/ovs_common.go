@@ -101,7 +101,7 @@ func (v ovsReservedOptionsValidator) ValidateString(
 	}
 }
 
-// ovsIfaceNameValidator matches the interface names PVE accepts for OVS bonds and internal ports.
+// ovsIfaceNameValidator matches the interface names PVE accepts for OVS bridges and internal ports.
 func ovsIfaceNameValidator() validator.String {
 	return stringvalidator.RegexMatches(
 		regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,9}$`),
@@ -296,10 +296,10 @@ func checkIfaceType(iface *nodes.NetworkInterfaceListResponseData, want string) 
 	return nil
 }
 
-// lookupNetworkInterface returns the interface from the node's interface list. A missing entry is not proof that the
-// interface is gone (ADR-005), so a list miss is confirmed with the interface's own GET. It returns nil when the
-// interface does not exist; when a request fails, it adds an error with the given summary and returns nil.
-func lookupNetworkInterface(
+// findNetworkInterface returns the interface from the node's interface list, or nil when the list does not have it.
+// PVE filters only bridges from that list by permission (ADR-005), so for bonds and internal ports a list miss means
+// the interface is gone. When the list request fails, it adds an error with the given summary and returns nil.
+func findNetworkInterface(
 	ctx context.Context,
 	client proxmox.Client,
 	nodeName string,
@@ -309,7 +309,7 @@ func lookupNetworkInterface(
 ) *nodes.NetworkInterfaceListResponseData {
 	ifaces, err := client.Node(nodeName).ListNetworkInterfaces(ctx)
 	if err != nil {
-		diags.AddError(summary, fmt.Sprintf("Could not list the network interfaces of node %q: %s", nodeName, err.Error()))
+		diags.AddError(summary, err.Error())
 
 		return nil
 	}
@@ -320,16 +320,7 @@ func lookupNetworkInterface(
 		}
 	}
 
-	iface, err := client.Node(nodeName).GetNetworkInterface(ctx, name)
-	if err != nil {
-		if !errors.Is(err, api.ErrResourceDoesNotExist) {
-			diags.AddError(summary, err.Error())
-		}
-
-		return nil
-	}
-
-	return iface
+	return nil
 }
 
 // deleteOVSInterface deletes an OVS interface and, unless `reload` is false, reloads the node network. An interface
@@ -369,10 +360,7 @@ func reloadNodeNetwork(
 
 	err := client.Node(nodeName).ReloadNetworkConfiguration(reloadCtx)
 	if err != nil {
-		diags.AddError(
-			"Unable to Reload Network Configuration",
-			fmt.Sprintf("Could not reload network configuration on node %q: %s", nodeName, err.Error()),
-		)
+		diags.AddError(fmt.Sprintf("Unable to Reload Network Configuration on Node %q", nodeName), err.Error())
 	}
 }
 

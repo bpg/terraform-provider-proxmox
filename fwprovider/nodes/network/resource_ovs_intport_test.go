@@ -75,35 +75,51 @@ func TestAccResourceOVSIntPort(t *testing.T) {
 					}),
 				),
 			},
-			// Step 2: Tag it, give it an address and OVS options
+			// Step 2: Tag it, give it addresses, mtu and OVS options
 			{
 				Config: config(fmt.Sprintf(`
 					ovs_tag     = 50
-					ovs_options = "vlan_mode=access"
+					ovs_options = "vlan_mode=access other_config:foo=bar"
 					address     = "%s"
+					address6    = "fd00:a2::2/64"
+					gateway6    = "fd00:a2::fe"
+					mtu         = 1400
 					comment     = "created by terraform"
 				`, ipV4cidr)),
 				Check: resource.ComposeTestCheckFunc(
 					test.ResourceAttributes(accTestOVSIntPortName, map[string]string{
 						"ovs_tag":     "50",
-						"ovs_options": "vlan_mode=access",
+						"ovs_options": "vlan_mode=access other_config:foo=bar",
 						"address":     ipV4cidr,
+						"address6":    "fd00:a2::2/64",
+						"gateway6":    "fd00:a2::fe",
+						"mtu":         "1400",
 						"comment":     "created by terraform",
 					}),
 					checkInterfaceType(te, port, "OVSIntPort"),
 				),
 			},
-			// Step 3: Remove tag, address and comment
+			// Step 3: Import with the optional attributes set
+			{
+				ResourceName:            accTestOVSIntPortName,
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"timeout_reload"},
+			},
+			// Step 4: Remove the optional attributes
 			{
 				Config: config(""),
 				Check: test.NoResourceAttributesSet(accTestOVSIntPortName, []string{
 					"ovs_tag",
 					"ovs_options",
 					"address",
+					"address6",
+					"gateway6",
+					"mtu",
 					"comment",
 				}),
 			},
-			// Step 4: ImportState
+			// Step 5: ImportState
 			{
 				ResourceName:      accTestOVSIntPortName,
 				ImportState:       true,
@@ -204,8 +220,8 @@ func TestAccResourceOVSIntPortStagedDestroy(t *testing.T) {
 	})
 }
 
-// TestAccResourceOVSIntPortCreateRollsBackOnReadMiss hides the new internal port from the list and denies its own GET,
-// so the read after the create fails: the create must remove the staged port again.
+// TestAccResourceOVSIntPortCreateRollsBackOnReadMiss hides the new internal port from the list, so the read after the
+// create fails: the create must remove the staged port again.
 func TestAccResourceOVSIntPortCreateRollsBackOnReadMiss(t *testing.T) {
 	te := test.InitEnvironment(t)
 
@@ -217,7 +233,6 @@ func TestAccResourceOVSIntPortCreateRollsBackOnReadMiss(t *testing.T) {
 
 	proxy := newInterfaceReadProxy(t, port)
 	proxy.dropFromList.Store(true)
-	proxy.denyLookup.Store(true)
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: te.AccProviders,
@@ -230,43 +245,4 @@ func TestAccResourceOVSIntPortCreateRollsBackOnReadMiss(t *testing.T) {
 	})
 
 	requireInterfaceNotStaged(t, te, port)
-}
-
-// TestAccResourceOVSIntPortReadListMiss: an internal port missing from the list is read through its own GET and stays
-// in the state; a failed GET is an error, not a removal.
-func TestAccResourceOVSIntPortReadListMiss(t *testing.T) {
-	te := test.InitEnvironment(t)
-
-	skipUnlessOVS(t)
-
-	bridge := fmt.Sprintf("vmbr%d", gofakeit.Number(1000, 4094))
-	port := fmt.Sprintf("ovsint%d", gofakeit.Number(10, 9999))
-
-	proxy := newInterfaceReadProxy(t, port)
-	config := ovsIntPortConfig(te, bridge, port, "", "", test.WithInsecureEndpoint(proxy.url))
-
-	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: te.AccProviders,
-		Steps: []resource.TestStep{
-			{Config: config},
-			{
-				PreConfig:    func() { proxy.dropFromList.Store(true) },
-				RefreshState: true,
-				Check:        checkResourceInState(accTestOVSIntPortName, true),
-			},
-			{
-				PreConfig:    func() { proxy.denyLookup.Store(true) },
-				RefreshState: true,
-				ExpectError:  regexp.MustCompile(`Unable to Read OVS Internal Port`),
-			},
-			{
-				PreConfig: func() {
-					proxy.dropFromList.Store(false)
-					proxy.denyLookup.Store(false)
-				},
-				RefreshState: true,
-				Check:        checkResourceInState(accTestOVSIntPortName, true),
-			},
-		},
-	})
 }
