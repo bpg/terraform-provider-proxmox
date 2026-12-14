@@ -305,7 +305,18 @@ func TestAccResourceClusterFirewallSecurityGroup(t *testing.T) {
 				},
 			}
 		}},
-		{"existing group is adopted and reconciled", func(t *testing.T, name string) []resource.TestStep {
+		{"existing group is rejected and can be imported", func(t *testing.T, name string) []resource.TestStep {
+			cfg := fmt.Sprintf(`
+				resource "proxmox_cluster_firewall_security_group" "test" {
+					name = %q
+
+					rule {
+						type   = "in"
+						action = "ACCEPT"
+						macro  = "HTTPS"
+					}
+				}`, name)
+
 			return []resource.TestStep{
 				{
 					PreConfig: func() {
@@ -320,16 +331,26 @@ func TestAccResourceClusterFirewallSecurityGroup(t *testing.T) {
 
 						createRuleOutOfBand(t, te, name)
 					},
+					Config:      te.RenderConfig(cfg),
+					ExpectError: regexp.MustCompile(`(?s)already\s+exists.*Import\s+it\s+with\s+the\s+ID`),
+				},
+				{
+					PreConfig: func() {
+						// The failed create must leave the existing group untouched.
+						checkErr := resource.ComposeTestCheckFunc(
+							checkGroupComment(te, name, "pre-existing"),
+							checkGroupRules(te, name, []string{"in ACCEPT dport=8080 proto=tcp enable=1"}),
+						)(nil)
+						if checkErr != nil {
+							t.Fatal(checkErr)
+						}
+					},
 					Config: te.RenderConfig(fmt.Sprintf(`
-						resource "proxmox_cluster_firewall_security_group" "test" {
-							name = %q
-
-							rule {
-								type   = "in"
-								action = "ACCEPT"
-								macro  = "HTTPS"
-							}
-						}`, name)),
+						import {
+							to = proxmox_cluster_firewall_security_group.test
+							id = %q
+						}
+						%s`, name, cfg)),
 					Check: resource.ComposeTestCheckFunc(
 						test.NoResourceAttributesSet(sgResource, []string{"comment"}),
 						checkGroupComment(te, name, ""),

@@ -213,17 +213,14 @@ func (r *securityGroupResource) Create(ctx context.Context, req resource.CreateR
 		Comment: attribute.StringPtrFromValue(plan.Comment),
 	})
 	if err != nil {
-		if !errors.Is(err, api.ErrResourceAlreadyExists) {
-			resp.Diagnostics.AddError(fmt.Sprintf("Unable to Create Security Group %q", name), err.Error())
-			return
+		detail := err.Error()
+		if errors.Is(err, api.ErrResourceAlreadyExists) {
+			detail = fmt.Sprintf("A security group named %q already exists. Import it with the ID %q to manage it with Terraform.", name, name)
 		}
 
-		// Adopt the existing group, as the SDK resource did, and reconcile it to the plan below.
-		err = r.updateGroup(ctx, name, name, plan.Comment)
-		if err != nil {
-			resp.Diagnostics.AddError(fmt.Sprintf("Unable to Update Existing Security Group %q", name), err.Error())
-			return
-		}
+		resp.Diagnostics.AddError(fmt.Sprintf("Unable to Create Security Group %q", name), detail)
+
+		return
 	}
 
 	// Track the group before touching rules, so a failed rule call leaves it tainted instead of orphaned.

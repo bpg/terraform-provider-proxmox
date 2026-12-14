@@ -45,5 +45,6 @@ Differences from the legacy resource:
 
 - `rule.security_group` and `rule.iface` are not available: PVE rejects both in security group rules.
 - `rule.action` and `rule.type` are required.
+- Creating a group whose name already exists in PVE fails instead of taking over the group. Import it to manage it.
 - The `node_name`, `vm_id` and `container_id` attributes, which had no effect, are removed.
 - Unset optional strings are `null` instead of `""`, and setting them to `""` is rejected.
