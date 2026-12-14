@@ -1318,3 +1318,125 @@ func TestAccResourceVMHotplug(t *testing.T) {
 		})
 	})
 }
+
+func TestAccResourceVMHotplugLargeMemoryDecrease(t *testing.T) {
+	te := InitEnvironment(t)
+	te.AddTemplateVars(map[string]any{"ImageFileID": te.DownloadCloudImage()})
+
+	config := func(memory int) string {
+		te.AddTemplateVars(map[string]any{"Memory": memory})
+
+		return te.RenderConfig(`
+		resource "proxmox_virtual_environment_vm" "test_hotplug" {
+			node_name       = "{{.NodeName}}"
+			started             = true
+			stop_on_destroy     = true
+			reboot_after_update = false
+			hotplug             = "memory"
+			name                = "test-hotplug-memory-decrease"
+
+			cpu {
+				cores = 2
+				numa  = true
+			}
+			memory {
+				dedicated = {{.Memory}}
+			}
+			disk {
+				datastore_id = "local-lvm"
+				file_id      = "{{.ImageFileID}}"
+				interface    = "scsi0"
+				size         = 20
+			}
+			initialization {
+				ip_config {
+					ipv4 {
+						address = "dhcp"
+					}
+				}
+			}
+			network_device {
+				bridge = "vmbr0"
+			}
+		}`)
+	}
+
+	vmID := func(s *terraform.State) (int, error) {
+		rs, ok := s.RootModule().Resources["proxmox_virtual_environment_vm.test_hotplug"]
+		if !ok {
+			return 0, fmt.Errorf("resource not found")
+		}
+
+		return strconv.Atoi(rs.Primary.Attributes["vm_id"])
+	}
+
+	var capturedUptime int
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: config(8192),
+				Check: func(s *terraform.State) error {
+					id, err := vmID(s)
+					if err != nil {
+						return err
+					}
+
+					// the guest has to be up to give memory back
+					time.Sleep(60 * time.Second)
+
+					status, err := te.NodeClient().VM(id).GetVMStatus(context.Background())
+					if err != nil {
+						return fmt.Errorf("failed to get VM status: %w", err)
+					}
+
+					if status.Uptime == nil {
+						return fmt.Errorf("VM uptime is nil")
+					}
+
+					capturedUptime = *status.Uptime
+
+					return nil
+				},
+			},
+			{
+				// PVE unplugs one 512 MiB module every 3 seconds or slower, so this takes longer than its
+				// 30 second limit on a synchronous request
+				Config: config(2048),
+				Check: func(s *terraform.State) error {
+					id, err := vmID(s)
+					if err != nil {
+						return err
+					}
+
+					ctx := context.Background()
+
+					vmConfig, err := te.NodeClient().VM(id).GetVM(ctx)
+					if err != nil {
+						return fmt.Errorf("failed to get VM config: %w", err)
+					}
+
+					if vmConfig.DedicatedMemory == nil || int(*vmConfig.DedicatedMemory) != 2048 {
+						return fmt.Errorf("expected 2048 MiB of memory in the VM config, got %v", vmConfig.DedicatedMemory)
+					}
+
+					status, err := te.NodeClient().VM(id).GetVMStatus(ctx)
+					if err != nil {
+						return fmt.Errorf("failed to get VM status: %w", err)
+					}
+
+					if status.Uptime == nil {
+						return fmt.Errorf("VM uptime is nil")
+					}
+
+					if *status.Uptime < capturedUptime {
+						return fmt.Errorf("VM was rebooted: uptime before=%d, after=%d", capturedUptime, *status.Uptime)
+					}
+
+					return nil
+				},
+			},
+		},
+	})
+}

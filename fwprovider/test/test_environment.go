@@ -57,6 +57,7 @@ type Environment struct {
 	c                     api.Client
 	CloudImagesServer     string
 	ContainerImagesServer string
+	ContainerDatastoreID  string
 }
 
 // RenderConfigOption is a configuration option for rendering the provider configuration.
@@ -204,6 +205,20 @@ func (o *apiTokenConfigOption) apply(rc *renderConfig) error {
 	return nil
 }
 
+// WithAPITokenValue returns a configuration option that authenticates the provider with the given API token, for
+// steps that must run as a token created by the test.
+func WithAPITokenValue(token string) RenderConfigOption {
+	return &apiTokenValueConfigOption{token: token}
+}
+
+type apiTokenValueConfigOption struct{ token string }
+
+func (o *apiTokenValueConfigOption) apply(rc *renderConfig) error {
+	rc.auth = fmt.Sprintf("\tapi_token = %q\n\tusername = \"\"\n\tpassword = \"\"", o.token)
+
+	return nil
+}
+
 // WithAPIHeaders returns a configuration option that adds custom HTTP headers to the API requests.
 func WithAPIHeaders(headers map[string]string) RenderConfigOption {
 	return &apiHeadersConfigOption{headers: headers}
@@ -304,6 +319,7 @@ func InitEnvironment(t *testing.T) *Environment {
 		ZfsDisk:               zfsDisk,
 		CloudImagesServer:     cloudImagesServer,
 		ContainerImagesServer: containerImagesServer,
+		ContainerDatastoreID:  containerDatastoreID,
 
 		AccProviders: muxProviders(t),
 	}

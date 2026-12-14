@@ -13,6 +13,7 @@ package test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand"
 	"net/http"
@@ -39,6 +40,10 @@ func TestAccResourceVMDisks(t *testing.T) {
 	te := InitEnvironment(t)
 	imageFileID := te.DownloadCloudImage()
 	te.AddTemplateVars(map[string]any{"ImageFileID": imageFileID})
+
+	ownVolumeVMID := 100000 + rand.Intn(99999)
+	emptyPathVMID := 100000 + rand.Intn(99999)
+	pinnedMoveVMID := 100000 + rand.Intn(99999)
 
 	tests := []struct {
 		name   string
@@ -1503,6 +1508,106 @@ func TestAccResourceVMDisks(t *testing.T) {
 				ExpectError: regexp.MustCompile(`queues are only supported for SCSI disks`),
 			},
 		}, nil},
+		{"change path_in_datastore to another existing volume", []resource.TestStep{
+			{
+				Config: te.RenderConfig(diskRepointConfig(0)),
+				Check:  checkDiskRepointVolume(te, 0),
+			},
+			{
+				Config: te.RenderConfig(diskRepointConfig(1)),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("proxmox_virtual_environment_vm.test_disk_repoint", plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: checkDiskRepointVolume(te, 1),
+			},
+			{
+				Config: te.RenderConfig(diskRepointConfig(1)),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+		}, nil},
+		{"change path_in_datastore to a smaller volume of the same VM", []resource.TestStep{
+			{
+				Config: te.RenderConfig(diskOwnVolumeConfig(ownVolumeVMID, 2, "")),
+			},
+			{
+				// Size follows the new volume: the old volume's size must not be compared with it (no shrink error).
+				PreConfig: func() {
+					te.ExecuteNodeCommands([]string{
+						fmt.Sprintf("pvesm alloc local-lvm %[1]d vm-%[1]d-disk-7 1G", ownVolumeVMID),
+					})
+				},
+				Config: te.RenderConfig(diskOwnVolumeConfig(ownVolumeVMID, 1, fmt.Sprintf("vm-%d-disk-7", ownVolumeVMID))),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("proxmox_virtual_environment_vm.test_disk_own_volume", plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: checkRawDiskVolumes(te, ownVolumeVMID, map[string]string{
+					"scsi0":   fmt.Sprintf("local-lvm:vm-%d-disk-7", ownVolumeVMID),
+					"unused0": fmt.Sprintf("local-lvm:vm-%d-disk-0", ownVolumeVMID),
+				}),
+			},
+			{
+				Config: te.RenderConfig(diskOwnVolumeConfig(ownVolumeVMID, 1, fmt.Sprintf("vm-%d-disk-7", ownVolumeVMID))),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+		}, nil},
+		{"reorder disks with an empty path_in_datastore", []resource.TestStep{
+			{
+				Config: te.RenderConfig(diskEmptyPathConfig(emptyPathVMID, "scsi0", "scsi1")),
+			},
+			{
+				Config: te.RenderConfig(diskEmptyPathConfig(emptyPathVMID, "scsi1", "scsi0")),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+				Check: checkRawDiskVolumes(te, emptyPathVMID, map[string]string{
+					"scsi0": fmt.Sprintf("local-lvm:vm-%d-disk-0", emptyPathVMID),
+					"scsi1": fmt.Sprintf("local-lvm:vm-%d-disk-1", emptyPathVMID),
+				}),
+			},
+		}, nil},
+		{"move a disk with path_in_datastore set to its volume", []resource.TestStep{
+			{
+				Config: te.RenderConfig(diskPinnedMoveConfig(pinnedMoveVMID, "local-lvm", false)),
+			},
+			{
+				Config: te.RenderConfig(diskPinnedMoveConfig(pinnedMoveVMID, "local-lvm", true)),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+			{
+				Config: te.RenderConfig(diskPinnedMoveConfig(pinnedMoveVMID, te.ZfsDatastoreID, true)),
+				Check: checkRawDiskVolumes(te, pinnedMoveVMID, map[string]string{
+					"scsi0": fmt.Sprintf("%s:vm-%d-disk-0", te.ZfsDatastoreID, pinnedMoveVMID),
+				}),
+			},
+			{
+				Config: te.RenderConfig(diskPinnedMoveConfig(pinnedMoveVMID, te.ZfsDatastoreID, true)),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+		}, func() (bool, string) {
+			return te.ZfsDatastoreID == "", "skipping: PROXMOX_VE_ACC_ZFS_DATASTORE_ID is not set"
+		}},
 	}
 
 	for _, tt := range tests {
@@ -1520,6 +1625,178 @@ func TestAccResourceVMDisks(t *testing.T) {
 				Steps:                    tt.steps,
 			})
 		})
+	}
+}
+
+// diskRepointConfig attaches disk dataDisk of a stopped holder VM as scsi1 of the test VM.
+func diskRepointConfig(dataDisk int) string {
+	return fmt.Sprintf(`
+	resource "proxmox_virtual_environment_vm" "test_disk_repoint_data" {
+		node_name = "{{.NodeName}}"
+		started   = false
+		name      = "test-disk-repoint-data"
+
+		disk {
+			datastore_id = "local-lvm"
+			interface    = "scsi0"
+			size         = 1
+		}
+
+		disk {
+			datastore_id = "local-lvm"
+			interface    = "scsi1"
+			size         = 1
+		}
+	}
+
+	resource "proxmox_virtual_environment_vm" "test_disk_repoint" {
+		node_name = "{{.NodeName}}"
+		started   = false
+		name      = "test-disk-repoint"
+
+		disk {
+			datastore_id = "local-lvm"
+			interface    = "scsi0"
+			size         = 8
+		}
+
+		disk {
+			datastore_id      = "local-lvm"
+			interface         = "scsi1"
+			size              = 1
+			path_in_datastore = proxmox_virtual_environment_vm.test_disk_repoint_data.disk[%d].path_in_datastore
+		}
+	}`, dataDisk)
+}
+
+// diskOwnVolumeConfig is a stopped VM with one disk, attached to path when path is set.
+func diskOwnVolumeConfig(vmID, size int, path string) string {
+	pathLine := ""
+	if path != "" {
+		pathLine = fmt.Sprintf("path_in_datastore = %q", path)
+	}
+
+	return fmt.Sprintf(`
+	resource "proxmox_virtual_environment_vm" "test_disk_own_volume" {
+		node_name = "{{.NodeName}}"
+		vm_id     = %d
+		started   = false
+		name      = "test-disk-own-volume"
+
+		disk {
+			datastore_id = "local-lvm"
+			interface    = "scsi0"
+			size         = %d
+			%s
+		}
+	}`, vmID, size, pathLine)
+}
+
+// diskEmptyPathConfig is a stopped VM with two disks that set path_in_datastore to an empty string, in the given order.
+func diskEmptyPathConfig(vmID int, first, second string) string {
+	block := func(iface string) string {
+		return fmt.Sprintf(`
+		disk {
+			datastore_id      = "local-lvm"
+			interface         = "%s"
+			size              = 1
+			path_in_datastore = ""
+		}`, iface)
+	}
+
+	return fmt.Sprintf(`
+	resource "proxmox_virtual_environment_vm" "test_disk_empty_path" {
+		node_name = "{{.NodeName}}"
+		vm_id     = %d
+		started   = false
+		name      = "test-disk-empty-path"
+		%s
+		%s
+	}`, vmID, block(first), block(second))
+}
+
+// diskPinnedMoveConfig is a stopped VM with one disk on datastoreID, with path_in_datastore set to its volume if pinned.
+func diskPinnedMoveConfig(vmID int, datastoreID string, pinned bool) string {
+	pathLine := ""
+	if pinned {
+		pathLine = fmt.Sprintf(`path_in_datastore = "vm-%d-disk-0"`, vmID)
+	}
+
+	return fmt.Sprintf(`
+	resource "proxmox_virtual_environment_vm" "test_disk_pinned_move" {
+		node_name = "{{.NodeName}}"
+		vm_id     = %d
+		started   = false
+		name      = "test-disk-pinned-move"
+
+		disk {
+			datastore_id = "%s"
+			interface    = "scsi0"
+			size         = 1
+			%s
+		}
+	}`, vmID, datastoreID, pathLine)
+}
+
+// checkRawDiskVolumes verifies that each config key of the VM, as PVE stores it, holds the expected volume.
+func checkRawDiskVolumes(te *Environment, vmID int, want map[string]string) resource.TestCheckFunc {
+	return func(*terraform.State) error {
+		vm := te.NodeClient().VM(vmID)
+
+		var resBody struct {
+			Data map[string]any `json:"data,omitempty"`
+		}
+
+		if err := vm.DoRequest(context.Background(), http.MethodGet, vm.ExpandPath("config"), nil, &resBody); err != nil {
+			return fmt.Errorf("failed to get VM config: %w", err)
+		}
+
+		for key, volume := range want {
+			value, _ := resBody.Data[key].(string)
+			if got, _, _ := strings.Cut(value, ","); got != volume {
+				return fmt.Errorf("expected %s to be %s, got %q", key, volume, value)
+			}
+		}
+
+		return nil
+	}
+}
+
+// checkDiskRepointVolume verifies via the API that scsi1 of the test VM is disk dataDisk of the holder VM.
+func checkDiskRepointVolume(te *Environment, dataDisk int) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		data, ok := s.RootModule().Resources["proxmox_virtual_environment_vm.test_disk_repoint_data"]
+		if !ok {
+			return errors.New("holder VM not found in state")
+		}
+
+		rs, ok := s.RootModule().Resources["proxmox_virtual_environment_vm.test_disk_repoint"]
+		if !ok {
+			return errors.New("test VM not found in state")
+		}
+
+		want := "local-lvm:" + data.Primary.Attributes[fmt.Sprintf("disk.%d.path_in_datastore", dataDisk)]
+
+		vmID, err := strconv.Atoi(rs.Primary.Attributes["vm_id"])
+		if err != nil {
+			return fmt.Errorf("failed to parse vm_id: %w", err)
+		}
+
+		vmConfig, err := te.NodeClient().VM(vmID).GetVM(context.Background())
+		if err != nil {
+			return fmt.Errorf("failed to get VM config: %w", err)
+		}
+
+		disk, ok := vmConfig.StorageDevices["scsi1"]
+		if !ok || disk == nil {
+			return errors.New("scsi1 not found in the VM config")
+		}
+
+		if disk.FileVolume != want {
+			return fmt.Errorf("expected scsi1 to be %s, got %s", want, disk.FileVolume)
+		}
+
+		return nil
 	}
 }
 
@@ -3250,6 +3527,388 @@ func TestAccResourceVMEFIDiskStorageMigration(t *testing.T) {
 	})
 }
 
+// TestAccResourceVMDiskMoveOnline verifies that changing datastore_id of a running VM's disks and EFI disk moves them
+// without a reboot, and that a move combined with a non-hotpluggable option change still takes the offline path.
+//
+// The disks are blank, so the test needs no SSH access: a running QEMU process is all the live move requires.
+func TestAccResourceVMDiskMoveOnline(t *testing.T) {
+	te := InitEnvironment(t)
+	if te.ZfsDatastoreID == "" {
+		t.Skip("skipping: PROXMOX_VE_ACC_ZFS_DATASTORE_ID is not set")
+	}
+
+	const (
+		resourceName      = "proxmox_virtual_environment_vm.test_disk_move_online"
+		sourceDatastoreID = "local-lvm"
+	)
+
+	targetDatastoreID := te.ZfsDatastoreID
+
+	config := func(datastoreID, cache string, dataDiskSize int, rebootAfterUpdate bool) string {
+		return te.RenderConfig(fmt.Sprintf(`
+		resource "proxmox_virtual_environment_vm" "test_disk_move_online" {
+			node_name           = "{{.NodeName}}"
+			started             = true
+			stop_on_destroy     = true
+			reboot_after_update = %[1]t
+			name                = "test-disk-move-online"
+			tags                = ["tfacc", "disk-move-online"]
+			bios                = "ovmf"
+
+			efi_disk {
+				datastore_id = "%[2]s"
+				type         = "4m"
+			}
+			disk {
+				datastore_id = "%[2]s"
+				interface    = "scsi0"
+				size         = 8
+				cache        = "%[3]s"
+			}
+			disk {
+				datastore_id = "%[2]s"
+				interface    = "scsi1"
+				size         = %[4]d
+				aio          = "io_uring"
+			}
+		}`, rebootAfterUpdate, datastoreID, cache, dataDiskSize))
+	}
+
+	uptime := &vmUptimeTracker{t: t, te: te, resourceName: resourceName}
+
+	checkVolumes := func(datastoreID string, dataDiskSize int64) resource.TestCheckFunc {
+		return func(s *terraform.State) error {
+			id, err := vmIDFromState(s, resourceName)
+			if err != nil {
+				return err
+			}
+
+			vmConfig, err := te.NodeClient().VM(id).GetVM(context.Background())
+			if err != nil {
+				return fmt.Errorf("failed to get VM config: %w", err)
+			}
+
+			for _, iface := range []string{"scsi0", "scsi1"} {
+				dev := vmConfig.StorageDevices[iface]
+				if dev == nil || !strings.HasPrefix(dev.FileVolume, datastoreID+":") {
+					return fmt.Errorf("%s not on datastore %s: %+v", iface, datastoreID, dev)
+				}
+			}
+
+			scsi1 := vmConfig.StorageDevices["scsi1"]
+			if scsi1.AIO == nil || *scsi1.AIO != "io_uring" {
+				return fmt.Errorf("scsi1 lost aio=io_uring: %+v", scsi1)
+			}
+
+			if scsi1.Size == nil || scsi1.Size.InGigabytes() != dataDiskSize {
+				return fmt.Errorf("scsi1 is not %dG: %+v", dataDiskSize, scsi1.Size)
+			}
+
+			if vmConfig.EFIDisk == nil || !strings.HasPrefix(vmConfig.EFIDisk.FileVolume, datastoreID+":") {
+				return fmt.Errorf("efidisk0 not on datastore %s: %+v", datastoreID, vmConfig.EFIDisk)
+			}
+
+			for iface := range vmConfig.StorageDevices {
+				if strings.HasPrefix(iface, "unused") {
+					return fmt.Errorf("source volume left behind as %s", iface)
+				}
+			}
+
+			return nil
+		}
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: config(sourceDatastoreID, "none", 1, false),
+				Check: resource.ComposeTestCheckFunc(
+					checkVolumes(sourceDatastoreID, 1),
+					uptime.capture,
+				),
+			},
+			{
+				// reboot_after_update = false: an offline move would fail with a policy error.
+				Config: config(targetDatastoreID, "none", 1, false),
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes(resourceName, map[string]string{
+						"disk.0.datastore_id":     targetDatastoreID,
+						"disk.1.datastore_id":     targetDatastoreID,
+						"disk.1.aio":              "io_uring",
+						"efi_disk.0.datastore_id": targetDatastoreID,
+					}),
+					checkVolumes(targetDatastoreID, 1),
+					uptime.checkNotRestarted,
+					uptime.capture,
+				),
+			},
+			{
+				// reboot_after_update = true: the provider is allowed to reboot, and must not. scsi1 also grows.
+				Config: config(sourceDatastoreID, "none", 2, true),
+				Check: resource.ComposeTestCheckFunc(
+					checkVolumes(sourceDatastoreID, 2),
+					uptime.checkNotRestarted,
+					uptime.capture,
+				),
+			},
+			{
+				// A cache change is a pending change on a running VM, so the move goes offline.
+				Config: config(targetDatastoreID, "writeback", 2, true),
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes(resourceName, map[string]string{
+						"disk.0.datastore_id": targetDatastoreID,
+						"disk.0.cache":        "writeback",
+					}),
+					checkVolumes(targetDatastoreID, 2),
+					uptime.checkRestarted,
+				),
+			},
+			{
+				RefreshState: true,
+			},
+		},
+	})
+}
+
+// TestAccResourceVMDiskMovePendingChange verifies that a disk with a pending change from an earlier apply is not
+// moved live: move_disk would leave the pending change pointing at the source volume it deletes.
+func TestAccResourceVMDiskMovePendingChange(t *testing.T) {
+	te := InitEnvironment(t)
+	if te.ZfsDatastoreID == "" {
+		t.Skip("skipping: PROXMOX_VE_ACC_ZFS_DATASTORE_ID is not set")
+	}
+
+	const resourceName = "proxmox_virtual_environment_vm.test_disk_move_pending"
+
+	config := func(datastoreID, cache string, rebootAfterUpdate bool) string {
+		return te.RenderConfig(fmt.Sprintf(`
+		resource "proxmox_virtual_environment_vm" "test_disk_move_pending" {
+			node_name           = "{{.NodeName}}"
+			started             = true
+			stop_on_destroy     = true
+			reboot_after_update = %[1]t
+			name                = "test-disk-move-pending"
+
+			disk {
+				datastore_id = "%[2]s"
+				interface    = "scsi0"
+				size         = 1
+				cache        = "%[3]s"
+			}
+		}`, rebootAfterUpdate, datastoreID, cache))
+	}
+
+	pendingDiskChange := func(s *terraform.State) (any, error) {
+		id, err := vmIDFromState(s, resourceName)
+		if err != nil {
+			return nil, err
+		}
+
+		pending, err := te.NodeClient().VM(id).GetVMPendingConfig(context.Background())
+		if err != nil {
+			return nil, fmt.Errorf("failed to get pending VM config: %w", err)
+		}
+
+		for _, item := range pending {
+			if item.Key == "scsi0" {
+				return item.Pending, nil
+			}
+		}
+
+		return nil, errors.New("scsi0 not found in the VM config")
+	}
+
+	uptime := &vmUptimeTracker{t: t, te: te, resourceName: resourceName}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: config("local-lvm", "none", false),
+			},
+			{
+				// The VM is not rebooted, so the cache change stays pending.
+				Config: config("local-lvm", "writeback", false),
+				Check: resource.ComposeTestCheckFunc(
+					func(s *terraform.State) error {
+						change, err := pendingDiskChange(s)
+						if err != nil {
+							return err
+						}
+
+						if change == nil {
+							return errors.New("expected a pending change on scsi0")
+						}
+
+						return nil
+					},
+					uptime.capture,
+				),
+			},
+			{
+				Config:      config(te.ZfsDatastoreID, "writeback", false),
+				ExpectError: regexp.MustCompile(`cannot move disks between datastores`),
+			},
+			{
+				Config: config(te.ZfsDatastoreID, "writeback", true),
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes(resourceName, map[string]string{
+						"disk.0.datastore_id": te.ZfsDatastoreID,
+						"disk.0.cache":        "writeback",
+					}),
+					func(s *terraform.State) error {
+						change, err := pendingDiskChange(s)
+						if err != nil {
+							return err
+						}
+
+						if change != nil {
+							return fmt.Errorf("pending change left on scsi0 after the move: %v", change)
+						}
+
+						return nil
+					},
+					uptime.checkRestarted,
+				),
+			},
+		},
+	})
+}
+
+// TestAccResourceVMDiskMoveLiveRefused verifies the offline fallback for a target storage that PVE refuses to mirror
+// an aio=io_uring disk to while the VM is running. The LVM storage is defined on the volume group behind local-lvm.
+func TestAccResourceVMDiskMoveLiveRefused(t *testing.T) {
+	te := InitEnvironment(t)
+
+	const resourceName = "proxmox_virtual_environment_vm.test_disk_move_refused"
+
+	config := func(onLVM, rebootAfterUpdate bool) string {
+		datastoreID := `"local-lvm"`
+		if onLVM {
+			datastoreID = "proxmox_storage_lvm.test_disk_move_refused.id"
+		}
+
+		return te.RenderConfig(fmt.Sprintf(`
+		resource "proxmox_storage_lvm" "test_disk_move_refused" {
+			id           = "tfacc-disk-move-lvm"
+			nodes        = ["{{.NodeName}}"]
+			volume_group = "pve"
+			content      = ["images"]
+		}
+
+		resource "proxmox_virtual_environment_vm" "test_disk_move_refused" {
+			node_name           = "{{.NodeName}}"
+			started             = true
+			stop_on_destroy     = true
+			reboot_after_update = %[1]t
+			name                = "test-disk-move-refused"
+
+			disk {
+				datastore_id = %[2]s
+				interface    = "scsi0"
+				size         = 1
+			}
+		}`, rebootAfterUpdate, datastoreID))
+	}
+
+	uptime := &vmUptimeTracker{t: t, te: te, resourceName: resourceName}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: config(false, false),
+				Check:  uptime.capture,
+			},
+			{
+				Config:      config(true, false),
+				ExpectError: regexp.MustCompile(`cannot move disks between datastores`),
+			},
+			{
+				Config: config(true, true),
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes(resourceName, map[string]string{
+						"disk.0.datastore_id": "tfacc-disk-move-lvm",
+						"disk.0.aio":          "io_uring",
+					}),
+					uptime.checkRestarted,
+				),
+			},
+		},
+	})
+}
+
+// vmUptimeTracker detects whether a VM was restarted between two test steps.
+type vmUptimeTracker struct {
+	t            *testing.T
+	te           *Environment
+	resourceName string
+	captured     int
+}
+
+func (u *vmUptimeTracker) current(s *terraform.State) (int, error) {
+	id, err := vmIDFromState(s, u.resourceName)
+	if err != nil {
+		return 0, err
+	}
+
+	status, err := u.te.NodeClient().VM(id).GetVMStatus(context.Background())
+	if err != nil {
+		return 0, fmt.Errorf("failed to get VM status: %w", err)
+	}
+
+	if status.Uptime == nil {
+		return 0, errors.New("VM uptime is nil")
+	}
+
+	return *status.Uptime, nil
+}
+
+func (u *vmUptimeTracker) capture(s *terraform.State) error {
+	// wait for uptime to accumulate
+	time.Sleep(5 * time.Second)
+
+	current, err := u.current(s)
+	if err != nil {
+		return err
+	}
+
+	u.captured = current
+
+	return nil
+}
+
+func (u *vmUptimeTracker) checkNotRestarted(s *terraform.State) error {
+	current, err := u.current(s)
+	if err != nil {
+		return err
+	}
+
+	u.t.Logf("uptime before=%d, after=%d", u.captured, current)
+
+	if current < u.captured {
+		return fmt.Errorf("VM was restarted: uptime before=%d, after=%d", u.captured, current)
+	}
+
+	return nil
+}
+
+func (u *vmUptimeTracker) checkRestarted(s *terraform.State) error {
+	current, err := u.current(s)
+	if err != nil {
+		return err
+	}
+
+	u.t.Logf("uptime before=%d, after=%d", u.captured, current)
+
+	if current >= u.captured {
+		return fmt.Errorf("expected a VM restart: uptime before=%d, after=%d", u.captured, current)
+	}
+
+	return nil
+}
+
 func TestAccResourceVMDiskLinkedCloneResizeAndMove(t *testing.T) {
 	t.Parallel()
 
@@ -3342,14 +4001,6 @@ func TestAccResourceVMDiskLinkedCloneResizeAndMove(t *testing.T) {
 	})
 }
 
-type readOnlyTokenConfigOption struct{ token string }
-
-func (o *readOnlyTokenConfigOption) apply(rc *renderConfig) error {
-	rc.auth = fmt.Sprintf("\tapi_token = %q\n\tusername = \"\"\n\tpassword = \"\"", o.token)
-
-	return nil
-}
-
 func TestAccResourceVMDiskFormatReadOnlyToken(t *testing.T) {
 	t.Parallel()
 
@@ -3416,7 +4067,7 @@ func TestAccResourceVMDiskFormatReadOnlyToken(t *testing.T) {
 				}),
 			},
 			{
-				Config:   te.RenderConfig(config, &readOnlyTokenConfigOption{token: token}),
+				Config:   te.RenderConfig(config, WithAPITokenValue(token)),
 				PlanOnly: true,
 			},
 			{

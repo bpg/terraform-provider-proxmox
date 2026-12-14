@@ -237,6 +237,17 @@ func TestAccResourceVMRebootAfterUpdateDiskMovePolicy(t *testing.T) {
 
 	resourceName := "proxmox_virtual_environment_vm.test_reboot_after_update_disk_move"
 
+	// A datastore-only move of a running VM is done live. Combined with a cache change it still needs a stopped VM.
+	moveWithCacheChange := func(rebootAfterUpdate bool) string {
+		return te.RenderConfig(strings.Replace(vmRebootAfterUpdateCloudImageConfig(
+			"test_reboot_after_update_disk_move",
+			rebootAfterUpdate,
+			"local",
+			"local-lvm",
+			"",
+		), `discard      = "on"`, "discard      = \"on\"\n\t\t\t\tcache        = \"writeback\"", 1))
+	}
+
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: te.AccProviders,
 		Steps: []resource.TestStep{
@@ -255,31 +266,20 @@ func TestAccResourceVMRebootAfterUpdateDiskMovePolicy(t *testing.T) {
 				),
 			},
 			{
-				Config: te.RenderConfig(vmRebootAfterUpdateCloudImageConfig(
-					"test_reboot_after_update_disk_move",
-					false,
-					"local",
-					"local-lvm",
-					"",
-				)),
+				Config: moveWithCacheChange(false),
 				PreConfig: func() {
 					ensureVMRunning(te, vmID)
 				},
 				ExpectError: regexp.MustCompile(`cannot move disks between datastores`),
 			},
 			{
-				Config: te.RenderConfig(vmRebootAfterUpdateCloudImageConfig(
-					"test_reboot_after_update_disk_move",
-					true,
-					"local",
-					"local-lvm",
-					"",
-				)),
+				Config: moveWithCacheChange(true),
 				PreConfig: func() {
 					ensureVMRunning(te, vmID)
 				},
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "disk.0.datastore_id", "local"),
+					resource.TestCheckResourceAttr(resourceName, "disk.0.cache", "writeback"),
 					checkVMStatus(te, &vmID, "running"),
 				),
 			},

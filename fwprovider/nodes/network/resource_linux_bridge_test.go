@@ -12,14 +12,19 @@
 package network_test
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"testing"
 
 	"github.com/brianvoe/gofakeit/v7"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/stretchr/testify/require"
 
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/test"
+	"github.com/bpg/terraform-provider-proxmox/proxmox/access"
+	"github.com/bpg/terraform-provider-proxmox/proxmox/nodes"
+	proxmoxtypes "github.com/bpg/terraform-provider-proxmox/proxmox/types"
 )
 
 func TestAccResourceLinuxBridge(t *testing.T) {
@@ -532,4 +537,239 @@ func TestAccResourceLinuxBridgeCreateRollsBackOnReadMiss(t *testing.T) {
 	})
 
 	requireInterfaceNotStaged(t, te, iface)
+}
+
+// TestAccResourceLinuxBridgeReadListMiss runs the Read outcomes for a bridge the node list omits: the bridge's own
+// GET reads it, the GET fails, and the GET confirms the bridge is gone.
+func TestAccResourceLinuxBridgeReadListMiss(t *testing.T) {
+	te := test.InitEnvironment(t)
+
+	const address = "proxmox_network_linux_bridge.test_list_miss"
+
+	iface := fmt.Sprintf("vmbr%d", gofakeit.Number(10, 9999))
+	tmpl := fmt.Sprintf(`
+	resource "proxmox_network_linux_bridge" "test_list_miss" {
+		name           = "%s"
+		node_name      = "{{.NodeName}}"
+		timeout_reload = 60
+	}
+	`, iface)
+
+	const comment = "changed out of band"
+
+	t.Run("lookup reads the interface", func(t *testing.T) {
+		cleanupLeftoverInterface(t, te, iface)
+
+		proxy := newInterfaceReadProxy(t, iface)
+		config := te.RenderConfig(tmpl, test.WithInsecureEndpoint(proxy.url))
+
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: te.AccProviders,
+			Steps: []resource.TestStep{
+				{Config: config},
+				{
+					PreConfig:    func() { proxy.dropFromList.Store(true) },
+					RefreshState: true,
+					Check:        checkResourceInState(address, true),
+				},
+				{
+					// The refresh must come from the GET body, or drift on a hidden interface goes unnoticed.
+					PreConfig: func() {
+						err := te.NodeClient().UpdateNetworkInterface(context.Background(), iface,
+							&nodes.NetworkInterfaceCreateUpdateRequestBody{
+								Iface:    iface,
+								Type:     "bridge",
+								Comments: new(comment),
+							})
+						require.NoError(t, err)
+					},
+					RefreshState:       true,
+					ExpectNonEmptyPlan: true,
+					Check:              resource.TestCheckResourceAttr(address, "comment", comment),
+				},
+				{
+					PreConfig: func() { proxy.dropFromList.Store(false) },
+					Config:    config,
+					Check:     resource.TestCheckNoResourceAttr(address, "comment"),
+				},
+			},
+		})
+	})
+
+	t.Run("lookup fails", func(t *testing.T) {
+		cleanupLeftoverInterface(t, te, iface)
+
+		proxy := newInterfaceReadProxy(t, iface)
+		config := te.RenderConfig(tmpl, test.WithInsecureEndpoint(proxy.url))
+
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: te.AccProviders,
+			Steps: []resource.TestStep{
+				{Config: config},
+				{
+					PreConfig: func() {
+						proxy.dropFromList.Store(true)
+						proxy.denyLookup.Store(true)
+					},
+					RefreshState: true,
+					ExpectError:  regexp.MustCompile(`Unable to Read`),
+				},
+				{
+					PreConfig: func() {
+						proxy.dropFromList.Store(false)
+						proxy.denyLookup.Store(false)
+					},
+					RefreshState: true,
+					Check:        checkResourceInState(address, true),
+				},
+			},
+		})
+	})
+
+	t.Run("lookup confirms absence", func(t *testing.T) {
+		cleanupLeftoverInterface(t, te, iface)
+
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: te.AccProviders,
+			Steps: []resource.TestStep{
+				{Config: te.RenderConfig(tmpl)},
+				{
+					PreConfig: func() {
+						ctx := context.Background()
+
+						require.NoError(t, te.NodeClient().DeleteNetworkInterface(ctx, iface))
+						require.NoError(t, te.NodeClient().ReloadNetworkConfiguration(ctx))
+					},
+					RefreshState:       true,
+					ExpectNonEmptyPlan: true,
+					Check:              checkResourceInState(address, false),
+				},
+			},
+		})
+	})
+}
+
+// TestAccResourceLinuxBridgeLimitedToken manages a bridge with tokens PVE itself hides it from: the node list
+// drops a bridge the caller has neither SDN.Audit nor SDN.Use on, and the bridge's own GET needs Sys.Audit.
+func TestAccResourceLinuxBridgeLimitedToken(t *testing.T) {
+	te := test.InitEnvironment(t)
+	ctx := context.Background()
+
+	const address = "proxmox_network_linux_bridge.test_limited_token"
+
+	newToken := func(t *testing.T, aclPath, role string) string {
+		t.Helper()
+
+		userID := test.SafeResourceName("bridge-ro") + "@pve"
+		tokenName := "limited"
+
+		require.NoError(t, te.AccessClient().CreateUser(ctx, &access.UserCreateRequestBody{ID: userID}))
+
+		t.Cleanup(func() {
+			_ = te.AccessClient().DeleteUserToken(context.Background(), userID, tokenName)
+			_ = te.AccessClient().DeleteUser(context.Background(), userID)
+		})
+
+		token, err := te.AccessClient().CreateUserToken(ctx, userID, tokenName, &access.UserTokenCreateRequestBody{
+			PrivSeparate: proxmoxtypes.CustomBool(true).Pointer(),
+		})
+		require.NoError(t, err)
+
+		if aclPath != "" {
+			require.NoError(t, te.AccessClient().UpdateACL(ctx, &access.ACLUpdateRequestBody{
+				Path:   aclPath,
+				Roles:  []string{role},
+				Tokens: []string{userID + "!" + tokenName},
+				Users:  []string{userID},
+			}))
+		}
+
+		return token
+	}
+
+	bridgeConfig := func(iface, extra string) string {
+		return fmt.Sprintf(`
+		resource "proxmox_network_linux_bridge" "test_limited_token" {
+			name           = "%s"
+			node_name      = "{{.NodeName}}"
+			timeout_reload = 60
+			%s
+		}
+		`, iface, extra)
+	}
+
+	t.Run("token without SDN.Audit keeps the bridge", func(t *testing.T) {
+		iface := fmt.Sprintf("vmbr%d", gofakeit.Number(10, 9999))
+		cleanupLeftoverInterface(t, te, iface)
+
+		// PVEAuditor on /nodes grants Sys.Audit there and nothing under /sdn.
+		token := newToken(t, "/nodes", "PVEAuditor")
+		config := bridgeConfig(iface, "")
+
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: te.AccProviders,
+			Steps: []resource.TestStep{
+				{Config: te.RenderConfig(config)},
+				{
+					Config: te.RenderConfig(config, test.WithAPITokenValue(token)),
+					Check:  checkResourceInState(address, true),
+				},
+				{Config: te.RenderConfig(config)},
+			},
+		})
+	})
+
+	t.Run("token without Sys.Audit reports the failed lookup", func(t *testing.T) {
+		iface := fmt.Sprintf("vmbr%d", gofakeit.Number(10, 9999))
+		cleanupLeftoverInterface(t, te, iface)
+
+		token := newToken(t, "", "")
+		config := bridgeConfig(iface, "")
+
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: te.AccProviders,
+			Steps: []resource.TestStep{
+				{Config: te.RenderConfig(config)},
+				{
+					Config:      te.RenderConfig(config, test.WithAPITokenValue(token)),
+					ExpectError: regexp.MustCompile(`Unable to Read`),
+				},
+				{Config: te.RenderConfig(config)},
+			},
+		})
+	})
+
+	t.Run("token without SDN.Audit updates the bridge", func(t *testing.T) {
+		iface := fmt.Sprintf("vmbr%d", gofakeit.Number(10, 9999))
+		cleanupLeftoverInterface(t, te, iface)
+
+		// Enough to change and read the bridge, with nothing under /sdn.
+		role := test.SafeResourceName("bridge-rw")
+
+		require.NoError(t, te.AccessClient().CreateRole(ctx, &access.RoleCreateRequestBody{
+			ID:         role,
+			Privileges: proxmoxtypes.CustomPrivileges{"Sys.Audit", "Sys.Modify"},
+		}))
+
+		t.Cleanup(func() { _ = te.AccessClient().DeleteRole(context.Background(), role) })
+
+		token := newToken(t, "/nodes", role)
+		updated := bridgeConfig(iface, `comment = "updated"`)
+
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: te.AccProviders,
+			Steps: []resource.TestStep{
+				{Config: te.RenderConfig(bridgeConfig(iface, ""))},
+				{
+					Config: te.RenderConfig(updated, test.WithAPITokenValue(token)),
+					Check: resource.ComposeTestCheckFunc(
+						resource.TestCheckResourceAttr(address, "comment", "updated"),
+						// The update must be reloaded, not left staged behind a failed read-back.
+						checkNodePendingChanges(te, false),
+					),
+				},
+				{Config: te.RenderConfig(updated)},
+			},
+		})
+	})
 }

@@ -197,6 +197,18 @@ func (c *Client) GetVM(ctx context.Context) (*GetResponseData, error) {
 	return resBody.Data, nil
 }
 
+// GetVMPendingConfig retrieves the virtual machine configuration with its current and pending values.
+func (c *Client) GetVMPendingConfig(ctx context.Context) ([]PendingConfigItem, error) {
+	resBody := &PendingConfigResponseBody{}
+
+	err := c.DoRequest(ctx, http.MethodGet, c.ExpandPath("pending"), nil, resBody)
+	if err != nil {
+		return nil, fmt.Errorf("error retrieving pending configuration of VM %d: %w", c.VMID, err)
+	}
+
+	return resBody.Data, nil
+}
+
 // GetVMNetworkInterfacesFromAgent retrieves the network interfaces reported by the QEMU agent.
 func (c *Client) GetVMNetworkInterfacesFromAgent(ctx context.Context) (*GetQEMUNetworkInterfacesResponseData, error) {
 	resBody := &GetQEMUNetworkInterfacesResponseBody{}
@@ -389,7 +401,7 @@ func (c *Client) ResizeVMDisk(ctx context.Context, d *ResizeDiskRequestBody) tas
 	op := retry.NewAPICallOperation("VM disk resize",
 		retry.WithAttempts(5),
 		retry.WithRetryIf(func(err error) bool {
-			return strings.Contains(err.Error(), "got timeout") ||
+			return retry.IsNoWorkerUPID(err) || strings.Contains(err.Error(), "got timeout") ||
 				strings.Contains(err.Error(), "does not exist")
 		}),
 	)
@@ -533,28 +545,41 @@ func (c *Client) StopVMAsync(ctx context.Context) (*string, error) {
 	return resBody.Data, nil
 }
 
-// UpdateVM updates a virtual machine.
-func (c *Client) UpdateVM(ctx context.Context, d *UpdateRequestBody) error {
-	op := retry.NewAPICallOperation("VM config update",
-		retry.WithRetryIf(retry.ErrorContains("got timeout")),
-	)
+// updateBackgroundDelay is how many seconds PVE waits for an update inside the request before it returns a task ID.
+const updateBackgroundDelay = 5
 
-	return op.Do(ctx, func() error {
-		return c.DoRequest(ctx, http.MethodPut, c.ExpandPath("config"), d, nil)
-	})
+type updateAsyncRequestBody struct {
+	*UpdateRequestBody
+
+	BackgroundDelay int `url:"background_delay"`
 }
 
-// UpdateVMAsync updates a virtual machine asynchronously.
+// UpdateVM updates a virtual machine and waits for the update to finish.
+func (c *Client) UpdateVM(ctx context.Context, d *UpdateRequestBody) error {
+	// PVE drops the synchronous PUT after 30 seconds while the update carries on. A worker that failed to start
+	// ("got no worker upid") is never run by PVE, so the request can be sent again.
+	op := retry.NewTaskOperation("VM config update",
+		retry.WithRetryIf(func(err error) bool {
+			return retry.IsNoWorkerUPID(err) || strings.Contains(err.Error(), "got timeout")
+		}),
+	)
+
+	return c.Tasks().DoTask(ctx, op,
+		func() (*string, error) { return c.UpdateVMAsync(ctx, d) },
+	).Err()
+}
+
+// UpdateVMAsync updates a virtual machine asynchronously. It returns no task ID when the update has already finished.
 func (c *Client) UpdateVMAsync(ctx context.Context, d *UpdateRequestBody) (*string, error) {
 	resBody := &UpdateAsyncResponseBody{}
 
-	err := c.DoRequest(ctx, http.MethodPost, c.ExpandPath("config"), d, resBody)
+	// Without the delay a quick update's worker exits during a later request and can break that request's own
+	// worker start ("got no worker upid").
+	reqBody := &updateAsyncRequestBody{UpdateRequestBody: d, BackgroundDelay: updateBackgroundDelay}
+
+	err := c.DoRequest(ctx, http.MethodPost, c.ExpandPath("config"), reqBody, resBody)
 	if err != nil {
 		return nil, fmt.Errorf("error updating VM: %w", err)
-	}
-
-	if resBody.Data == nil {
-		return nil, api.ErrNoDataObjectInResponse
 	}
 
 	return resBody.Data, nil

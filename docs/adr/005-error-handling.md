@@ -143,14 +143,25 @@ func (c *Client) GetZone(ctx context.Context, id string) (*ZoneData, error) {
 
 Resources check sentinel errors to determine behavior, then convert remaining errors to Terraform diagnostics:
 
-**Read — remove from state when resource is gone:**
+**Read — remove from state after confirming resource absence:**
+
+Use the resource's own GET endpoint to check whether it exists. See [Confirming Resource Absence](#confirming-resource-absence) for cases where a list lookup is inconclusive.
 
 ```go
-if errors.Is(err, api.ErrResourceDoesNotExist) {
-    resp.State.RemoveResource(ctx)
+data, err := r.client.SDNVnets(state.ID.ValueString()).GetVnet(ctx)
+if err != nil {
+    if errors.Is(err, api.ErrResourceDoesNotExist) {
+        resp.State.RemoveResource(ctx)
+        return
+    }
+
+    resp.Diagnostics.AddError(fmt.Sprintf("Unable to Read SDN VNet %q", state.ID.ValueString()), err.Error())
     return
 }
-resp.Diagnostics.AddError("Unable to Read SDN VNet", err.Error())
+
+readModel := &model{}
+readModel.fromAPI(state.ID.ValueString(), data)
+resp.Diagnostics.Append(resp.State.Set(ctx, readModel)...)
 ```
 
 **Delete — ignore already-gone resources:**
@@ -190,15 +201,25 @@ resp.State.Set(ctx, &plan)
 
 If `State.Set` fails (e.g., due to a type mismatch between the model struct and the schema), the error will be silently lost. Terraform will report success while the state is incomplete or corrupted.
 
+### Confirming Resource Absence
+
+In a resource Read, call `resp.State.RemoveResource(ctx)` only when the target's own GET returns an error that matches `api.ErrResourceDoesNotExist`. Use list, search, and cluster-wide endpoints to locate objects. A missing list entry is inconclusive because permissions can hide objects and cluster data can lag. If the object-specific lookup fails for another reason, return a diagnostic and retain the prior state.
+
+- **VM lookup:** `GET /cluster/resources?type=vm` can briefly omit a VM created on another node. The SDK VM Read checks `GET /nodes/{node}/qemu/{vmid}/config` on the discovered node, or on the node recorded in state when the list misses the VM.
+- **Bridge lookup:** `GET /nodes/{node}/network` can omit a configured bridge when the caller has neither effective `SDN.Audit` nor `SDN.Use` access for it. This SDN permission filter applies only to `bridge` and `OVSBridge` entries. The object-specific `GET /nodes/{node}/network/{iface}` checks `Sys.Audit` on the node. Translate its HTTP 400 `iface` parameter error `interface does not exist` to `api.ErrResourceDoesNotExist` in the domain client while preserving the original error. See [`asInterfaceNotFound`](../../proxmox/nodes/network.go) for the HTTP 400 check, case-sensitive message match, and `errors.Join` pattern. Preserve other HTTP 400 responses and permission failures as errors.
+- **Datastore file lookup:** `GET /nodes/{node}/storage/{storage}/content?content={type}` returns only the content types enabled on the storage, so it omits a file whose type was removed from the storage's `content`. After a list that succeeded without the file, check `GET /nodes/{node}/storage/{storage}/content/{volume}`. On file-based storages PVE reports a missing volume as HTTP 500 `volume_size_info on '<volid>' failed - no format`, which the domain client translates to `api.ErrResourceDoesNotExist` (see [`asVolumeNotFound`](../../proxmox/nodes/storage/content.go)). This GET does not activate the storage and answers the same way when the storage is offline, so never use it without the list: a failed list returns a diagnostic and retains the prior state. Use it only to confirm existence and keep the `size` from state: it reports a different size than the list for some files (512 against 3 bytes for a 3-byte ISO).
+
+Some objects have no GET of their own and exist only as entries in a list, for example an ACL entry in `GET /access/acl`. For these the list is the only evidence there is: remove the resource from state when the list call succeeds and omits the entry. A failed list call is never evidence of absence, so return a diagnostic and retain the prior state.
+
 ### Datasource Error Handling
 
 Datasources differ from resources in their error handling for not-found scenarios:
 
-| Scenario         | Resource Behavior                                      | Datasource Behavior                                                            |
-| ---------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| Target not found | `resp.State.RemoveResource(ctx)` (triggers recreation) | `resp.Diagnostics.AddError("[Resource] Not Found", ...)` (configuration error) |
-| Read source      | `req.State.Get(ctx, &state)`                           | `req.Config.Get(ctx, &config)`                                                 |
-| Configure type   | `config.Resource`                                      | `config.DataSource`                                                            |
+| Scenario         | Resource Behavior                                                                         | Datasource Behavior                                                            |
+| ---------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Target not found | `resp.State.RemoveResource(ctx)` after [confirming absence](#confirming-resource-absence) | `resp.Diagnostics.AddError("[Resource] Not Found", ...)` (configuration error) |
+| Read source      | `req.State.Get(ctx, &state)`                                                              | `req.Config.Get(ctx, &config)`                                                 |
+| Configure type   | `config.Resource`                                                                         | `config.DataSource`                                                            |
 
 **A datasource must never call `resp.State.RemoveResource(ctx)`.** If the queried resource does not exist, this is a configuration error — the user specified an invalid ID. Return an error diagnostic instead:
 
@@ -228,11 +249,11 @@ Use standard Go error inspection:
 
 Retry logic is centralized in the `proxmox/retry/` package, which provides three operation constructors:
 
-| Constructor           | Use Case                                              | Attempts  | Backoff     | Method   |
-| --------------------- | ----------------------------------------------------- | --------- | ----------- | -------- |
-| `NewTaskOperation`    | Async UPID-based tasks (create, clone, delete, start) | 3         | Exponential | `DoTask` |
-| `NewAPICallOperation` | Synchronous blocking API calls (e.g. PUT /config)     | 3         | Exponential | `Do`     |
-| `NewPollOperation`    | Wait-for-condition loops (status, config unlock)      | Unlimited | Fixed (1s)  | `DoPoll` |
+| Constructor           | Use Case                                                                | Attempts  | Backoff     | Method   |
+| --------------------- | ----------------------------------------------------------------------- | --------- | ----------- | -------- |
+| `NewTaskOperation`    | Async UPID-based tasks (create, clone, delete, start, VM config update) | 3         | Exponential | `DoTask` |
+| `NewAPICallOperation` | Synchronous blocking API calls (e.g. container PUT /config)             | 3         | Exponential | `Do`     |
+| `NewPollOperation`    | Wait-for-condition loops (status, config unlock)                        | Unlimited | Fixed (1s)  | `DoPoll` |
 
 Key behaviors of `DoTask`:
 
@@ -242,13 +263,28 @@ Key behaviors of `DoTask`:
   regardless of `WithRetryIf`
 - retry-go v5 honors `Unrecoverable` only in its default `RetryIf`, so `DoTask` checks `IsRecoverable` itself in
   the custom predicate. Any new code that combines `RetryIf` with `Unrecoverable` must do the same
-- `nil` taskID with `nil` error means "already done" (e.g., "already running") — skips the wait
-- `WithAlreadyDoneCheck` is only applied on retry attempts, not the first attempt
+- `nil` taskID with `nil` error means "already done" (e.g., "already running", or a VM config update that finished
+  inside `background_delay`) — skips the wait
+- `WithAlreadyDoneCheck` means success only on a retry that follows a failed dispatch. On a first attempt, or after a
+  dispatch that went through, a matching error is PVE refusing the request (e.g. the VM ID is taken), so it is
+  returned without a retry, even when `WithRetryIf` matches it
 - `WithAlreadyDoneCheck` matches dispatch errors only. A retry whose task fails is still a failure, since a
   generic "already exists" there usually comes from storage (a leftover volume), not from the object itself
 - `WithAlreadyDoneTaskCheck` covers APIs that only check for existing state inside the task (e.g. Ceph MDS
   create). It matches the task failure of a retry that follows a failed dispatch, and its predicate must name the
   object, not just "already exists"
+
+VM config update (`UpdateVM`) is a task, not a synchronous call. PVE runs `PUT /config` for a VM inside the HTTP
+request and drops the request after 30 seconds while the update carries on. `POST /config` runs the same update in a
+worker. The provider sends it with `background_delay`, so PVE waits a few seconds for the worker inside the request:
+
+- The worker finishes in that time: PVE returns no task ID and there is nothing to wait for
+- The worker fails in that time: PVE answers with an HTTP error (`failed to update VM <id>: ...`). This is a dispatch
+  error, so `WithRetryIf` decides whether it is retried
+- Otherwise PVE returns the task ID and the provider waits for the task
+
+Do not send the `POST` without `background_delay`. The worker of a quick update then exits during a later request and
+can make that request's own worker start fail with "got no worker upid". Containers have only the synchronous `PUT`.
 
 Common retry predicates:
 
@@ -257,6 +293,10 @@ Common retry predicates:
 | `IsTransientAPIError`   | HTTP 5xx, "got no worker upid", "got timeout"  |
 | `ErrorContains(substr)` | Error message contains substring               |
 | `IsLockTimeout`         | PVE `lock_file` / `cfs_lock` lock wait timeout |
+| `IsNoWorkerUPID`        | "got no worker upid" (task failed to start)    |
+
+"got no worker upid" means PVE never ran the task's code. Retrying it is safe when the API call writes nothing
+before it starts the task, as with a VM config update or a disk resize. It is not safe for the calls listed below.
 
 Do not retry on:
 
@@ -295,7 +335,8 @@ Do not retry on:
 - Returning errors from Delete when the resource is already gone — check `errors.Is(err, api.ErrResourceDoesNotExist)` first.
 - Using `"Error"`, `"Failed to"`, or `"Could not"` prefixes in new code — use `"Unable to [Action] [Resource]"`.
 - Wrapping errors with `fmt.Errorf("...: %v", err)` instead of `%w` — breaks error chain inspection.
-- Forgetting `resp.State.RemoveResource(ctx)` in Read when the resource no longer exists.
+- Forgetting `resp.State.RemoveResource(ctx)` in Read after the resource's own GET confirms absence. See [Confirming Resource Absence](#confirming-resource-absence).
+- Removing a resource from state after a miss from a list, search, or cluster-wide endpoint. Check the resource's own GET endpoint first. See [Confirming Resource Absence](#confirming-resource-absence).
 - Using `IsTransientAPIError` alone as a delete retry predicate — it will retry on `ErrResourceDoesNotExist` when it arrives via HTTP 500. Always combine with `!errors.Is(err, api.ErrResourceDoesNotExist)`. See [Retry Policies](#retry-policies).
 - Saving `plan` directly to state after Create (`resp.State.Set(ctx, &plan)`) — always read back from the API. See [Read-Back After Create and Update](#read-back-after-create-and-update).
 - Using bare `resp.State.Set()` without wrapping in `resp.Diagnostics.Append()` — silently discards state serialization errors. See [State Set Error Propagation](#state-set-error-propagation).

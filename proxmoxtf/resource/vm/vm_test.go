@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/bpg/terraform-provider-proxmox/proxmox/nodes/vms"
+	"github.com/bpg/terraform-provider-proxmox/proxmox/types"
 	"github.com/bpg/terraform-provider-proxmox/proxmoxtf/resource/vm/disk"
 	"github.com/bpg/terraform-provider-proxmox/proxmoxtf/resource/vm/network"
 	"github.com/bpg/terraform-provider-proxmox/proxmoxtf/test"
@@ -714,6 +715,87 @@ func TestVMAppendRemovedIPConfigDeletes(t *testing.T) {
 			actual := vmAppendRemovedIPConfigDeletes(tt.del, tt.old, tt.new, tt.plan)
 
 			require.Equal(t, tt.expected, actual)
+		})
+	}
+}
+
+func TestVMDiskMoveRequiresShutdown(t *testing.T) {
+	t.Parallel()
+
+	device := func(datastoreID string, sizeGB int64, cache string) *vms.CustomStorageDevice {
+		return &vms.CustomStorageDevice{
+			FileVolume:  datastoreID + ":vm-100-disk-0",
+			DatastoreID: &datastoreID,
+			Size:        types.DiskSizeFromGigabytes(sizeGB),
+			Cache:       &cache,
+		}
+	}
+
+	tests := []struct {
+		name     string
+		iface    string
+		oldDisk  *vms.CustomStorageDevice
+		newDisk  *vms.CustomStorageDevice
+		expected bool
+	}{
+		{"scsi datastore only", "scsi0", device("local-lvm", 8, "none"), device("tank", 8, "none"), false},
+		{"scsi datastore and size", "scsi0", device("local-lvm", 8, "none"), device("tank", 16, "none"), false},
+		{"virtio datastore only", "virtio0", device("local-lvm", 8, "none"), device("tank", 8, "none"), false},
+		{"sata datastore only", "sata1", device("local-lvm", 8, "none"), device("tank", 8, "none"), false},
+		{"ide datastore only", "ide1", device("local-lvm", 8, "none"), device("tank", 8, "none"), false},
+		{"scsi datastore and cache", "scsi0", device("local-lvm", 8, "none"), device("tank", 8, "writeback"), true},
+		{"efi disk", "efidisk0", device("local-lvm", 1, "none"), device("tank", 1, "none"), false},
+		{"tpm state", "tpmstate0", device("local-lvm", 1, "none"), device("tank", 1, "none"), true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			require.Equal(t, tt.expected, vmDiskMoveRequiresShutdown(tt.iface, tt.oldDisk, tt.newDisk))
+		})
+	}
+}
+
+func TestVMHasPendingChange(t *testing.T) {
+	t.Parallel()
+
+	one := 1
+	pending := []vms.PendingConfigItem{
+		{Key: "scsi0", Value: "local-lvm:vm-100-disk-0", Pending: "local-lvm:vm-100-disk-0,cache=writeback"},
+		{Key: "scsi1", Value: "local-lvm:vm-100-disk-1"},
+		{Key: "scsi2", Value: "local-lvm:vm-100-disk-2", Delete: &one},
+	}
+
+	require.True(t, vmHasPendingChange(pending, "scsi0"))
+	require.False(t, vmHasPendingChange(pending, "scsi1"))
+	require.True(t, vmHasPendingChange(pending, "scsi2"))
+	require.False(t, vmHasPendingChange(pending, "efidisk0"))
+}
+
+func TestShouldShutdownVM(t *testing.T) {
+	t.Parallel()
+
+	enabled, disabled := types.CustomBool(true), types.CustomBool(false)
+
+	tests := []struct {
+		name   string
+		config *vms.GetResponseData
+		want   bool
+	}{
+		{"nil config", nil, false},
+		{"acpi unset defaults to enabled", &vms.GetResponseData{}, true},
+		{"acpi enabled, agent disabled", &vms.GetResponseData{ACPI: &enabled, Agent: &vms.CustomAgent{Enabled: &disabled}}, true},
+		{"acpi disabled, no agent", &vms.GetResponseData{ACPI: &disabled}, false},
+		{"acpi disabled, agent disabled", &vms.GetResponseData{ACPI: &disabled, Agent: &vms.CustomAgent{Enabled: &disabled}}, false},
+		{"acpi disabled, agent enabled", &vms.GetResponseData{ACPI: &disabled, Agent: &vms.CustomAgent{Enabled: &enabled}}, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			require.Equal(t, tt.want, shouldShutdownVM(tt.config))
 		})
 	}
 }

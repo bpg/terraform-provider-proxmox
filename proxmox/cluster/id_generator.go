@@ -98,7 +98,7 @@ func (g IDGenerator) NextID(ctx context.Context) (int, error) {
 
 	id, err := retry.NewWithData[*int](
 		retry.OnRetry(func(_ uint, err error) {
-			if strings.Contains(err.Error(), "already exists") && newID != nil {
+			if isIDTaken(err) && newID != nil {
 				// skip ahead: nextid reserves nothing, so lowest free may already be handed out
 				newID, err = g.nextFreeIDAfter(ctx, *newID)
 			}
@@ -170,10 +170,19 @@ func (g IDGenerator) nextFreeIDAfter(ctx context.Context, after int) (*int, erro
 			return free, nil
 		}
 
-		if !strings.Contains(err.Error(), "already exists") {
+		if !isIDTaken(err) {
 			return nil, err
 		}
 	}
+}
+
+// isIDTaken matches the nextid rejections of an unusable ID: "already exists" before PVE 9.3, the other two since.
+func isIDTaken(err error) bool {
+	msg := err.Error()
+
+	return strings.Contains(msg, "already exists") ||
+		strings.Contains(msg, "already in use") ||
+		strings.Contains(msg, "was used before")
 }
 
 func nextSequentialID(seqFName string) (*int, error) {

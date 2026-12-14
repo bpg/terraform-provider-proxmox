@@ -3,5 +3,6 @@ data "proxmox_virtual_environment_acme_plugin" "example" {
 }
 
 output "data_proxmox_virtual_environment_acme_plugin" {
-  value = data.proxmox_virtual_environment_acme_plugin.example
+  value     = data.proxmox_virtual_environment_acme_plugin.example
+  sensitive = true
 }

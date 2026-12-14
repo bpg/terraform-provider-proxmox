@@ -46,8 +46,10 @@ type haSettings struct {
 	ShutdownPolicy *string `json:"shutdown_policy,omitempty"`
 }
 type nextID struct {
-	Upper *types.CustomInt64 `json:"upper,omitempty"`
-	Lower *types.CustomInt64 `json:"lower,omitempty"`
+	Upper   *types.CustomInt64 `json:"upper,omitempty"`
+	Lower   *types.CustomInt64 `json:"lower,omitempty"`
+	Unique  *types.CustomBool  `json:"unique,omitempty"`
+	Enforce *types.CustomBool  `json:"enforce,omitempty"`
 }
 type webauthn struct {
 	ID     *string `json:"id,omitempty"`

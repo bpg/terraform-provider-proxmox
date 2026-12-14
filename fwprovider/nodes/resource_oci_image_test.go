@@ -38,9 +38,39 @@ func TestAccResourceOCIImage(t *testing.T) {
 
 	updateFileName := fmt.Sprintf("%d-test_update_image.tar", time.Now().UnixMicro())
 
+	refreshStore := test.SafeResourceName("oci-refresh")
+	refreshFileName := fmt.Sprintf("%d-test_refresh_image.tar", time.Now().UnixMicro())
+	refreshVolume := refreshStore + ":vztmpl/" + refreshFileName
+
 	te.AddTemplateVars(map[string]interface{}{
-		"OCIImage":       testOCIImage,
-		"UpdateFileName": updateFileName,
+		"OCIImage":        testOCIImage,
+		"UpdateFileName":  updateFileName,
+		"RefreshStore":    refreshStore,
+		"RefreshFileName": refreshFileName,
+	})
+
+	refreshConfig := te.RenderConfig(`
+		resource "proxmox_storage_directory" "refresh" {
+			id      = "{{.RefreshStore}}"
+			path    = "/var/lib/vz"
+			nodes   = ["{{.NodeName}}"]
+			content = ["vztmpl"]
+		}
+
+		resource "proxmox_oci_image" "refresh" {
+			node_name    = "{{.NodeName}}"
+			datastore_id = proxmox_storage_directory.refresh.id
+			reference    = "{{.OCIImage}}"
+			file_name    = "{{.RefreshFileName}}"
+		}`)
+
+	// a failed step leaves the datastore disabled, and the post-test destroy then fails
+	t.Cleanup(func() {
+		_, _ = te.ExecuteNodeCommandsContext(context.Background(), []string{ //nolint:errcheck
+			"pvesm set " + refreshStore + " --disable 0 --content vztmpl; " +
+				"pvesm free " + refreshVolume + "; " +
+				"pvesm remove " + refreshStore + "; true",
+		})
 	})
 
 	tests := []struct {
@@ -273,6 +303,33 @@ func TestAccResourceOCIImage(t *testing.T) {
 			ConfigPlanChecks: resource.ConfigPlanChecks{
 				PreApply: []plancheck.PlanCheck{
 					plancheck.ExpectResourceAction("proxmox_oci_image.test_override", plancheck.ResourceActionDestroyBeforeCreate),
+				},
+			},
+		}}},
+		{"refresh removes the image only when PVE confirms it is gone", []resource.TestStep{{
+			Config: refreshConfig,
+		}, {
+			// the content list is filtered by the datastore's content types and no longer returns the image
+			PreConfig: func() { te.ExecuteNodeCommands([]string{"pvesm set " + refreshStore + " --content snippets"}) },
+			Config:    refreshConfig,
+			ConfigPlanChecks: resource.ConfigPlanChecks{
+				PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("proxmox_oci_image.refresh", plancheck.ResourceActionNoop),
+				},
+			},
+		}, {
+			PreConfig:   func() { te.ExecuteNodeCommands([]string{"pvesm set " + refreshStore + " --disable 1"}) },
+			Config:      refreshConfig,
+			PlanOnly:    true,
+			ExpectError: regexp.MustCompile(`Unable to Read OCI Image`),
+		}, {
+			PreConfig: func() {
+				te.ExecuteNodeCommands([]string{"pvesm set " + refreshStore + " --disable 0", "pvesm free " + refreshVolume})
+			},
+			Config: refreshConfig,
+			ConfigPlanChecks: resource.ConfigPlanChecks{
+				PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("proxmox_oci_image.refresh", plancheck.ResourceActionCreate),
 				},
 			},
 		}}},

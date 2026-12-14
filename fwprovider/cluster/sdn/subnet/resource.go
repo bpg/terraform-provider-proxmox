@@ -78,7 +78,7 @@ func (r *Resource) Schema(_ context.Context, _ resource.SchemaRequest, resp *res
 				Required:    false,
 				Computed:    true,
 				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.RequiresReplace(),
+					stringplanmodifier.UseStateForUnknown(),
 				},
 			},
 			"cidr": schema.StringAttribute{
@@ -229,6 +229,10 @@ func (r *Resource) Update(ctx context.Context, req resource.UpdateRequest, resp 
 	attribute.CheckDelete(plan.DnsZonePrefix, state.DnsZonePrefix, &toDelete, "dnszoneprefix")
 	attribute.CheckDelete(plan.Gateway, state.Gateway, &toDelete, "gateway")
 	attribute.CheckDelete(plan.SNAT, state.SNAT, &toDelete, "snat")
+
+	if plan.DhcpRange == nil && state.DhcpRange != nil {
+		toDelete = append(toDelete, "dhcp-range")
+	}
 
 	reqData := plan.toAPI()
 

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strings"
 
 	retrygo "github.com/avast/retry-go/v5"
 
@@ -78,11 +79,15 @@ func (c *Client) ListVMImages(ctx context.Context, vmID int) ([]*DatastoreFileLi
 	})
 }
 
+const maxOfflineListAttempts = 3
+
 func (c *Client) listContent(
 	ctx context.Context,
 	reqBody *DatastoreFileListRequestBody,
 ) ([]*DatastoreFileListResponseData, error) {
 	resBody := &DatastoreFileListResponseBody{}
+
+	offlineAttempts := 0
 
 	err := retrygo.New(
 		retrygo.Context(ctx),
@@ -90,6 +95,18 @@ func (c *Client) listContent(
 			var httpError *api.HTTPError
 			if errors.As(err, &httpError) && httpError.Code == http.StatusForbidden {
 				return false
+			}
+
+			// PVE reads "disabled" from storage.cfg, so the answer cannot change between attempts.
+			if strings.Contains(err.Error(), fmt.Sprintf("storage '%s' is disabled", c.StorageName)) {
+				return false
+			}
+
+			// "not online" is one failed connection probe: a few attempts absorb a blip.
+			if strings.Contains(err.Error(), fmt.Sprintf("storage '%s' is not online", c.StorageName)) {
+				offlineAttempts++
+
+				return offlineAttempts < maxOfflineListAttempts
 			}
 
 			return !errors.Is(err, api.ErrResourceDoesNotExist)
@@ -135,7 +152,7 @@ func (c *Client) GetDatastoreFile(
 		resBody,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("error get file %s from datastore %s: %w", volumeID, c.StorageName, err)
+		return nil, fmt.Errorf("error get file %s from datastore %s: %w", volumeID, c.StorageName, asVolumeNotFound(err))
 	}
 
 	if resBody.Data == nil {
@@ -143,4 +160,17 @@ func (c *Client) GetDatastoreFile(
 	}
 
 	return resBody.Data, nil
+}
+
+// asVolumeNotFound marks PVE's missing-volume response on file-based storages as api.ErrResourceDoesNotExist. PVE
+// answers with a 500 the shared matcher does not map. It answers the same for an offline storage, so this is proof of
+// absence only after a content list that succeeded.
+func asVolumeNotFound(err error) error {
+	var httpErr *api.HTTPError
+	if errors.As(err, &httpErr) && httpErr.Code == http.StatusInternalServerError &&
+		strings.Contains(httpErr.Message, "volume_size_info on ") && strings.Contains(httpErr.Message, "failed - no format") {
+		return errors.Join(api.ErrResourceDoesNotExist, err)
+	}
+
+	return err
 }

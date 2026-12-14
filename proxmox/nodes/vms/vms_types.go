@@ -196,6 +196,20 @@ type GetQEMUNetworkInterfacesResponseResultStatistics struct {
 	TXPackets int `json:"tx-packets"`
 }
 
+// PendingConfigResponseBody contains the body from a virtual machine pending configuration response.
+type PendingConfigResponseBody struct {
+	Data []PendingConfigItem `json:"data,omitempty"`
+}
+
+// PendingConfigItem is one configuration key with its current value and its pending change, if any.
+// Value and Pending are a string or a number, depending on the key.
+type PendingConfigItem struct {
+	Key     string `json:"key"`
+	Value   any    `json:"value,omitempty"`
+	Pending any    `json:"pending,omitempty"`
+	Delete  *int   `json:"delete,omitempty"`
+}
+
 // GetResponseBody contains the body from a virtual machine get response.
 type GetResponseBody struct {
 	Data *GetResponseData `json:"data,omitempty"`
@@ -302,6 +316,7 @@ type GetStatusResponseBody struct {
 type GetStatusResponseData struct {
 	AgentEnabled     *types.CustomBool `json:"agent,omitempty"`
 	CPUCount         *int64            `json:"cpus,omitempty"`
+	HA               *GetStatusHA      `json:"ha,omitempty"`
 	Lock             *string           `json:"lock,omitempty"`
 	MemoryAllocation *int64            `json:"maxmem,omitempty"`
 	Name             *string           `json:"name,omitempty"`
@@ -313,6 +328,11 @@ type GetStatusResponseData struct {
 	Tags             *string           `json:"tags,omitempty"`
 	Uptime           *int              `json:"uptime,omitempty"`
 	VMID             *int              `json:"vmid,omitempty"`
+}
+
+// GetStatusHA contains the HA state of a virtual machine status response.
+type GetStatusHA struct {
+	Managed types.CustomBool `json:"managed"`
 }
 
 // ListResponseBody contains the body from a virtual machine list response.

@@ -317,11 +317,11 @@ When the Proxmox API uses comma-separated strings (e.g., `vmid=100,101,102`), **
 Three operation types — choose based on the API call pattern:
 
 ```go
-// Async UPID tasks (create, clone, delete, start):
+// Async UPID tasks (create, clone, delete, start, VM config update):
 op := retry.NewTaskOperation("name", retry.WithRetryIf(retry.IsTransientAPIError))
 op.DoTask(ctx, dispatchFn, waitFn)
 
-// Synchronous blocking calls (PUT /config):
+// Synchronous blocking calls (container PUT /config):
 op := retry.NewAPICallOperation("name", retry.WithRetryIf(retry.ErrorContains("got timeout")))
 op.Do(ctx, fn)
 

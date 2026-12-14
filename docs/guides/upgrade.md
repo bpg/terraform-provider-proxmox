@@ -19,7 +19,7 @@ This guide documents breaking changes across provider versions and the recommend
      required_providers {
        proxmox = {
          source  = "bpg/proxmox"
-         version = "~> 0.123.1" # x-release-please-version
+         version = "~> 0.126.0" # x-release-please-version
        }
      }
    }
@@ -36,6 +36,93 @@ This guide documents breaking changes across provider versions and the recommend
 6. Apply when satisfied.
 
 -> **Tip:** Upgrade one minor version at a time when crossing multiple breaking changes. This makes it easier to isolate issues.
+
+## v0.127.0
+
+### VM disk `path_in_datastore` set to another volume is applied
+
+When the `path_in_datastore` of an existing `disk` of `proxmox_virtual_environment_vm` was set to a volume other than the attached one, the plan showed no change. The provider now plans an in-place update and attaches the volume from the configuration. The previous volume is detached, not deleted.
+
+After upgrading, a VM whose configuration sets `path_in_datastore` to a different volume than the attached one plans this update. A configuration that leaves `path_in_datastore` out, sets it to an empty string, or sets it to the attached volume shows no change.
+
+**Action required:** To keep the attached volume, set `path_in_datastore` to the value in the state before applying.
+
+## v0.126.0
+
+### Cluster options `next_id` `unique` and `enforce` not in the configuration are removed
+
+`proxmox_cluster_options` (and `proxmox_virtual_environment_cluster_options`) now manages the `unique` and `enforce` flags of the `next-id` datacenter option, added in Proxmox VE 9.3, and reads them back on refresh. If you set either flag outside Terraform, in the GUI or with `pvesh`, and your configuration sets `next_id` without it, the first plan after the upgrade shows it changing to `null`, and applying that plan removes it.
+
+Before, the flags were not read, so the plan showed nothing. They were still removed whenever an apply updated the resource, because the provider rewrites the whole `next-id` option.
+
+**Action required:** To keep the flags, add them to `next_id` before applying, for example `unique = true`.
+
+### Node firewall `tcpflags` defaults to `false`
+
+`proxmox_node_firewall` (or `proxmox_virtual_environment_node_firewall`) has a new `tcpflags` attribute, the host option that filters illegal combinations of TCP flags. Like the resource's other options it defaults to the Proxmox VE default, `false`, and destroying the resource now removes it from the node's firewall options. Before, the provider never sent or read `tcpflags`, so a value set in the web UI or with `pvesh` was left alone.
+
+After upgrading, a node firewall that does not set `tcpflags` and whose node has `tcpflags: 1` plans an update to `tcpflags = false`, which turns the filter off. Other node firewalls show no change.
+
+**Action required:** To keep the filter on, set `tcpflags = true` before applying.
+
+## v0.125.2
+
+### Refresh of a bridge missing from the interface list needs `Sys.Audit`
+
+When a refresh of `proxmox_network_linux_bridge` (or `proxmox_virtual_environment_network_linux_bridge`), or the read after an update, does not find the bridge in the node's interface list, the provider now looks it up with `GET /nodes/{node}/network/{iface}`. It removes the resource from state only when Proxmox VE answers that the interface does not exist. Before, a missing list entry was enough, so a bridge that Proxmox VE hides from a token without `SDN.Audit` or `SDN.Use` was dropped from state and planned for creation again.
+
+The lookup needs `Sys.Audit` on `/nodes/{node}`. The built-in roles that can manage interfaces have it. A token with a custom role that has `Sys.Modify` but not `Sys.Audit` now gets `Unable to Read` with a 403 on plan when its bridge is missing from the list, where it used to get a plan to create the bridge again.
+
+**Action required:** None for most setups. If a plan fails with `Unable to Read` and `Permission check failed (/nodes/{node}, Sys.Audit)`, add `Sys.Audit` on `/nodes/{node}` to the role of the API user or token.
+
+### `data` of the ACME plugin data sources is sensitive
+
+The `data` attribute of `proxmox_acme_plugin` and `proxmox_acme_plugins` (and of the `proxmox_virtual_environment_*` names) holds the credentials of the DNS provider. It is now marked sensitive, so `plan` and `apply` show `(sensitive value)` in place of the values.
+
+An output that returns the data source, its `plugins` list or `data` now fails at plan with `Output refers to sensitive values`. The examples in the documentation of these data sources had such an output. A `for_each` over `data` is rejected too.
+
+**Action required:** Add `sensitive = true` to outputs that return these values:
+
+```terraform
+output "data_proxmox_acme_plugin" {
+  value     = data.proxmox_acme_plugin.example
+  sensitive = true
+}
+```
+
+## v0.125.0
+
+### Disks of a running VM are moved without a shutdown
+
+When you change `datastore_id` of a `disk` or `efi_disk` of a running `proxmox_virtual_environment_vm`, the provider now moves the disk while the VM keeps running. Before, it shut the VM down, moved the disk and started the VM again.
+
+The VM is still shut down for the move in these cases:
+
+- other options of the same disk (`cache`, `discard`, `ssd`, …) change in the same apply;
+- the disk has a pending change that waits for a reboot;
+- Proxmox VE refuses to move the disk of a running VM: a disk with `aio = "io_uring"` (the default) moved to an LVM or CIFS datastore;
+- the datastore of `tpm_state` changes.
+
+With `reboot_after_update = false`, a move that needs no shutdown now succeeds. Before, every disk move of a running VM failed with this setting. A move that needs a shutdown still fails.
+
+**Action required:** None. If you relied on the VM being restarted by a disk move, restart it yourself.
+
+## v0.124.0
+
+### VM and container create and clone no longer adopt an existing guest
+
+Creating or cloning a VM or container (`proxmox_virtual_environment_vm`, `proxmox_vm`, `proxmox_virtual_environment_vm2`, `proxmox_cloned_vm`, `proxmox_virtual_environment_cloned_vm` or `proxmox_virtual_environment_container`) with a `vm_id` or `id` that another guest already holds now fails with Proxmox VE's refusal: `already exists`, or `config file already exists` for a clone on the same node. Before, the apply succeeded and silently took over the other guest, so a later `destroy` deleted a guest that Terraform never created. A clone with `proxmox_virtual_environment_vm` did so only with `clone.retries` above 1. Guests already in state are not affected.
+
+**Action required:** If an apply fails because the ID is taken, pick a free ID, or import the guest with the ID `{node}/{vm_id}`, for example:
+
+```terraform
+import {
+  to = proxmox_virtual_environment_vm.example
+  id = "pve/990"
+}
+```
+
+With an automatic ID, another client may have taken it between the lookup and the create, so run the apply again.
 
 ## v0.123.0
 
@@ -335,6 +422,8 @@ The `template` attribute on `proxmox_virtual_environment_vm` no longer forces re
 ### Shutdown operations fail when `reboot_after_update = false`
 
 Operations that require a VM shutdown — TPM state migration, cloud-init disk move, template conversion, and disk move — now fail with an error when `reboot_after_update = false`, instead of silently powering off the VM.
+
+-> Since v0.125.0 most disk moves no longer need a shutdown, see [Disks of a running VM are moved without a shutdown](#disks-of-a-running-vm-are-moved-without-a-shutdown).
 
 **Before:** The provider would silently shut down a running VM even when `reboot_after_update = false`.
 
