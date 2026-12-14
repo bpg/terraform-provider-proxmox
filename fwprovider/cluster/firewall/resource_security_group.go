@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/attribute"
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/config"
+	"github.com/bpg/terraform-provider-proxmox/fwprovider/types/stringset"
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/validators"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/api"
 	clusterfirewall "github.com/bpg/terraform-provider-proxmox/proxmox/cluster/firewall"
@@ -86,6 +88,17 @@ func (r *securityGroupResource) Schema(
 	_ resource.SchemaRequest,
 	resp *resource.SchemaResponse,
 ) {
+	// PVE takes these as comma-separated lists; entries are trimmed by PVE, so they must not carry whitespace or commas.
+	listAttribute := func(description string) schema.SetAttribute {
+		a := stringset.ResourceAttribute(description, "", stringset.WithOptionalNonComputed())
+		a.Validators = append(a.Validators, setvalidator.ValueStringsAre(
+			validators.NonEmptyString(),
+			stringvalidator.RegexMatches(regexp.MustCompile(`^[^,]*$`), "must not contain commas, use one entry per element"),
+		))
+
+		return a
+	}
+
 	optionalString := func(description string) schema.StringAttribute {
 		return schema.StringAttribute{
 			Description: description,
@@ -149,14 +162,11 @@ func (r *securityGroupResource) Schema(
 								stringvalidator.NoneOf("-"),
 							},
 						},
-						"dest": optionalString("Restrict packet destination address. This can refer to a single IP " +
-							"address, an IP set ('+ipsetname') or an IP alias definition. You can also specify an address " +
-							"range like '20.34.101.207-201.3.9.99', or a list of IP addresses and networks (entries are " +
-							"separated by comma). Please do not mix IPv4 and IPv6 addresses inside such lists."),
-						"dport": optionalString("Restrict TCP/UDP destination port. You can use service names or simple " +
-							"numbers (0-65535), as defined in '/etc/services'. Port ranges can be specified with " +
-							"'\\d+:\\d+', for example '80:85', and you can use comma separated list to match several " +
-							"ports or ranges."),
+						"dest": listAttribute("Restrict packet destination address. Each entry can be a single IP " +
+							"address, an IP set ('+ipsetname'), an IP alias definition, an address range like " +
+							"'20.34.101.207-201.3.9.99', or a network. Do not mix IPv4 and IPv6 addresses."),
+						"dport": listAttribute("Restrict TCP/UDP destination port. Each entry is a service name or a " +
+							"port number (0-65535), as defined in '/etc/services', or a port range like '80:85'."),
 						"enabled": schema.BoolAttribute{
 							Description: "Enable this rule. Defaults to `true`.",
 							Optional:    true,
@@ -174,14 +184,11 @@ func (r *securityGroupResource) Schema(
 						"macro": optionalString("Use predefined standard macro."),
 						"proto": optionalString("Restrict packet protocol. You can use protocol names or simple " +
 							"numbers (0-255), as defined in '/etc/protocols'."),
-						"source": optionalString("Restrict packet source address. This can refer to a single IP " +
-							"address, an IP set ('+ipsetname') or an IP alias definition. You can also specify an address " +
-							"range like '20.34.101.207-201.3.9.99', or a list of IP addresses and networks (entries are " +
-							"separated by comma). Please do not mix IPv4 and IPv6 addresses inside such lists."),
-						"sport": optionalString("Restrict TCP/UDP source port. You can use service names or simple " +
-							"numbers (0-65535), as defined in '/etc/services'. Port ranges can be specified with " +
-							"'\\d+:\\d+', for example '80:85', and you can use comma separated list to match several " +
-							"ports or ranges."),
+						"source": listAttribute("Restrict packet source address. Each entry can be a single IP " +
+							"address, an IP set ('+ipsetname'), an IP alias definition, an address range like " +
+							"'20.34.101.207-201.3.9.99', or a network. Do not mix IPv4 and IPv6 addresses."),
+						"sport": listAttribute("Restrict TCP/UDP source port. Each entry is a service name or a port " +
+							"number (0-65535), as defined in '/etc/services', or a port range like '80:85'."),
 					},
 				},
 			},
@@ -552,6 +559,10 @@ func moveSecurityGroupFromSDK(ctx context.Context, req resource.MoveStateRequest
 	rules := make([]rule, len(src.Rules))
 	for i, sr := range src.Rules {
 		rules[i] = rule(sr)
+		rules[i].Dest = canonicalList(sr.Dest)
+		rules[i].DPort = canonicalList(sr.DPort)
+		rules[i].Source = canonicalList(sr.Source)
+		rules[i].SPort = canonicalList(sr.SPort)
 	}
 
 	var m securityGroupModel

@@ -25,8 +25,8 @@ resource "proxmox_cluster_firewall_security_group" "webserver" {
     type    = "in"
     action  = "ACCEPT"
     comment = "Allow HTTP"
-    dest    = "192.168.1.5"
-    dport   = "80"
+    dest    = ["192.168.1.5"]
+    dport   = ["80"]
     proto   = "tcp"
     log     = "info"
   }
@@ -35,8 +35,8 @@ resource "proxmox_cluster_firewall_security_group" "webserver" {
     type    = "in"
     action  = "ACCEPT"
     comment = "Allow HTTPS"
-    dest    = "192.168.1.5"
-    dport   = "443"
+    dest    = ["192.168.1.5"]
+    dport   = ["443"]
     proto   = "tcp"
     log     = "info"
   }
@@ -70,14 +70,14 @@ Required:
 Optional:
 
 - `comment` (String) Rule comment. Must not start or end with whitespace, or be `-`, because PVE does not store such comments as written.
-- `dest` (String) Restrict packet destination address. This can refer to a single IP address, an IP set ('+ipsetname') or an IP alias definition. You can also specify an address range like '20.34.101.207-201.3.9.99', or a list of IP addresses and networks (entries are separated by comma). Please do not mix IPv4 and IPv6 addresses inside such lists.
-- `dport` (String) Restrict TCP/UDP destination port. You can use service names or simple numbers (0-65535), as defined in '/etc/services'. Port ranges can be specified with '\d+:\d+', for example '80:85', and you can use comma separated list to match several ports or ranges.
+- `dest` (Set of String) Restrict packet destination address. Each entry can be a single IP address, an IP set ('+ipsetname'), an IP alias definition, an address range like '20.34.101.207-201.3.9.99', or a network. Do not mix IPv4 and IPv6 addresses.
+- `dport` (Set of String) Restrict TCP/UDP destination port. Each entry is a service name or a port number (0-65535), as defined in '/etc/services', or a port range like '80:85'.
 - `enabled` (Boolean) Enable this rule. Defaults to `true`.
 - `log` (String) Log level for this rule (`emerg`, `alert`, `crit`, `err`, `warning`, `notice`, `info`, `debug`, `nolog`).
 - `macro` (String) Use predefined standard macro.
 - `proto` (String) Restrict packet protocol. You can use protocol names or simple numbers (0-255), as defined in '/etc/protocols'.
-- `source` (String) Restrict packet source address. This can refer to a single IP address, an IP set ('+ipsetname') or an IP alias definition. You can also specify an address range like '20.34.101.207-201.3.9.99', or a list of IP addresses and networks (entries are separated by comma). Please do not mix IPv4 and IPv6 addresses inside such lists.
-- `sport` (String) Restrict TCP/UDP source port. You can use service names or simple numbers (0-65535), as defined in '/etc/services'. Port ranges can be specified with '\d+:\d+', for example '80:85', and you can use comma separated list to match several ports or ranges.
+- `source` (Set of String) Restrict packet source address. Each entry can be a single IP address, an IP set ('+ipsetname'), an IP alias definition, an address range like '20.34.101.207-201.3.9.99', or a network. Do not mix IPv4 and IPv6 addresses.
+- `sport` (Set of String) Restrict TCP/UDP source port. Each entry is a service name or a port number (0-65535), as defined in '/etc/services', or a port range like '80:85'.
 
 Read-Only:
 
@@ -106,6 +106,7 @@ Differences from the legacy resource:
 
 - `rule.security_group` and `rule.iface` are not available: PVE rejects both in security group rules.
 - `rule.action` and `rule.type` are required.
+- `rule.source`, `rule.dest`, `rule.sport` and `rule.dport` are sets instead of comma-separated strings: change `dport = "80,443"` to `dport = ["80", "443"]`. The order of entries does not matter.
 - Creating a group whose name already exists in PVE fails instead of taking over the group. Import it to manage it.
 - The `node_name`, `vm_id` and `container_id` attributes, which had no effect, are removed.
 - Unset optional strings are `null` instead of `""`, and setting them to `""` is rejected.

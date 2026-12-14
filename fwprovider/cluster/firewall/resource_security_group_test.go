@@ -65,8 +65,8 @@ func TestAccResourceClusterFirewallSecurityGroup(t *testing.T) {
 								type   = "in"
 								action = "ACCEPT"
 								proto  = "tcp"
-								dport  = "80"
-								dest   = "192.168.1.5"
+								dport  = ["80"]
+								dest   = ["192.168.1.5"]
 							}
 
 							rule {
@@ -86,13 +86,15 @@ func TestAccResourceClusterFirewallSecurityGroup(t *testing.T) {
 							"rule.0.log":     "info",
 							"rule.0.enabled": "true",
 							"rule.1.pos":     "1",
-							"rule.1.dport":   "80",
-							"rule.1.dest":    "192.168.1.5",
+							"rule.1.dport.#": "1",
+							"rule.1.dest.#":  "1",
 							"rule.2.pos":     "2",
 							"rule.2.action":  "DROP",
 							"rule.2.enabled": "false",
 						}),
 						test.NoResourceAttributesSet(sgResource, []string{"rule.1.comment", "rule.1.log"}),
+						resource.TestCheckTypeSetElemAttr(sgResource, "rule.1.dport.*", "80"),
+						resource.TestCheckTypeSetElemAttr(sgResource, "rule.1.dest.*", "192.168.1.5"),
 						checkGroupRules(te, name, []string{
 							"in ACCEPT macro=SSH log=info comment=Allow SSH enable=1",
 							"in ACCEPT dest=192.168.1.5 dport=80 proto=tcp enable=1",
@@ -124,15 +126,15 @@ func TestAccResourceClusterFirewallSecurityGroup(t *testing.T) {
 								type   = "in"
 								action = "ACCEPT"
 								proto  = "tcp"
-								dport  = "443"
+								dport  = ["443"]
 							}
 
 							rule {
 								type    = "in"
 								action  = "ACCEPT"
 								proto   = "tcp"
-								dport   = "80"
-								dest    = "192.168.1.5"
+								dport   = ["80"]
+								dest    = ["192.168.1.5"]
 								comment = "Allow HTTP"
 							}
 						}`, name)),
@@ -147,11 +149,12 @@ func TestAccResourceClusterFirewallSecurityGroup(t *testing.T) {
 							"rule.#":         "4",
 							"rule.0.action":  "DROP",
 							"rule.1.macro":   "SSH",
-							"rule.2.dport":   "443",
+							"rule.2.dport.#": "1",
 							"rule.3.comment": "Allow HTTP",
 							"rule.3.pos":     "3",
 						}),
 						test.NoResourceAttributesSet(sgResource, []string{"rule.1.log"}),
+						resource.TestCheckTypeSetElemAttr(sgResource, "rule.2.dport.*", "443"),
 						checkGroupRules(te, name, []string{
 							"in DROP enable=0",
 							"in ACCEPT macro=SSH comment=Allow SSH enable=1",
@@ -186,7 +189,7 @@ func TestAccResourceClusterFirewallSecurityGroup(t *testing.T) {
 							type   = "out"
 							action = "ACCEPT"
 							proto  = "udp"
-							dport  = "53"
+							dport  = ["53"]
 						}
 					}`, n))
 			}
@@ -223,7 +226,7 @@ func TestAccResourceClusterFirewallSecurityGroup(t *testing.T) {
 							type   = "in"
 							action = "ACCEPT"
 							proto  = "tcp"
-							dport  = %q
+							dport  = [%q]
 						}
 					}`, group, dport))
 			}
@@ -273,19 +276,21 @@ func TestAccResourceClusterFirewallSecurityGroup(t *testing.T) {
 							rule {
 								type   = "forward"
 								action = "ACCEPT"
-								source = "10.0.0.0/8"
+								source = ["10.0.0.0/8"]
 								proto  = "tcp"
-								sport  = "1024:65535"
+								sport  = ["1024:65535"]
 							}
 						}`, name)),
 					Check: resource.ComposeTestCheckFunc(
 						test.ResourceAttributes(sgResource, map[string]string{
-							"comment":       "temporary",
-							"rule.#":        "1",
-							"rule.0.type":   "forward",
-							"rule.0.source": "10.0.0.0/8",
-							"rule.0.sport":  "1024:65535",
+							"comment":         "temporary",
+							"rule.#":          "1",
+							"rule.0.type":     "forward",
+							"rule.0.source.#": "1",
+							"rule.0.sport.#":  "1",
 						}),
+						resource.TestCheckTypeSetElemAttr(sgResource, "rule.0.source.*", "10.0.0.0/8"),
+						resource.TestCheckTypeSetElemAttr(sgResource, "rule.0.sport.*", "1024:65535"),
 						checkGroupRules(te, name, []string{"forward ACCEPT source=10.0.0.0/8 sport=1024:65535 proto=tcp enable=1"}),
 					),
 				},
@@ -297,6 +302,66 @@ func TestAccResourceClusterFirewallSecurityGroup(t *testing.T) {
 						checkGroupComment(te, name, ""),
 						checkGroupRules(te, name, nil),
 					),
+				},
+			}
+		}},
+		{"list fields hold several entries in any order", func(t *testing.T, name string) []resource.TestStep {
+			cfg := te.RenderConfig(fmt.Sprintf(`
+				resource "proxmox_cluster_firewall_security_group" "test" {
+					name = %q
+
+					rule {
+						type   = "in"
+						action = "ACCEPT"
+						proto  = "tcp"
+						source = ["192.168.0.0/16", "10.0.0.0/8"]
+						dest   = ["10.10.0.5", "10.10.0.6"]
+						sport  = ["1024:65535", "53"]
+						dport  = ["8080", "80", "443"]
+					}
+				}`, name))
+
+			return []resource.TestStep{
+				{
+					Config: cfg,
+					Check: resource.ComposeTestCheckFunc(
+						test.ResourceAttributes(sgResource, map[string]string{
+							"rule.0.source.#": "2",
+							"rule.0.dest.#":   "2",
+							"rule.0.sport.#":  "2",
+							"rule.0.dport.#":  "3",
+						}),
+						resource.TestCheckTypeSetElemAttr(sgResource, "rule.0.dport.*", "8080"),
+						resource.TestCheckTypeSetElemAttr(sgResource, "rule.0.dport.*", "80"),
+						resource.TestCheckTypeSetElemAttr(sgResource, "rule.0.dport.*", "443"),
+						checkGroupRules(te, name, []string{
+							"in ACCEPT source=10.0.0.0/8,192.168.0.0/16 sport=1024:65535,53 dest=10.10.0.5,10.10.0.6 " +
+								"dport=443,80,8080 proto=tcp enable=1",
+						}),
+					),
+				},
+				{
+					// The same entries in another order in PVE are the same rule: no change planned or made.
+					PreConfig: func() {
+						err := te.ClusterClient().Firewall().SecurityGroup(name).UpdateRule(context.Background(), 0,
+							&firewall.RuleUpdateRequestBody{BaseRule: firewall.BaseRule{
+								Source: new("192.168.0.0/16,10.0.0.0/8"),
+								Dest:   new("10.10.0.6,10.10.0.5"),
+								SPort:  new("53,1024:65535"),
+								DPort:  new("8080,80,443"),
+							}})
+						if err != nil {
+							t.Fatalf("reordering rule entries: %v", err)
+						}
+					},
+					Config: cfg,
+					ConfigPlanChecks: resource.ConfigPlanChecks{
+						PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+					},
+					Check: checkGroupRules(te, name, []string{
+						"in ACCEPT source=192.168.0.0/16,10.0.0.0/8 sport=53,1024:65535 dest=10.10.0.6,10.10.0.5 " +
+							"dport=8080,80,443 proto=tcp enable=1",
+					}),
 				},
 			}
 		}},
@@ -437,19 +502,22 @@ func TestAccResourceClusterFirewallSecurityGroup(t *testing.T) {
 			}
 		}},
 		{"moved from the SDK resource without changes", func(_ *testing.T, name string) []resource.TestStep {
-			rules := `
-				rule {
-					type    = "in"
-					action  = "ACCEPT"
-					proto   = "tcp"
-					dport   = "22"
-					comment = "Allow SSH"
-				}
+			// The SDK resource takes comma-separated strings; the sets list the same entries in another order.
+			rules := func(dport string) string {
+				return fmt.Sprintf(`
+					rule {
+						type    = "in"
+						action  = "ACCEPT"
+						proto   = "tcp"
+						dport   = %s
+						comment = "Allow SSH"
+					}
 
-				rule {
-					type   = "in"
-					action = "DROP"
-				}`
+					rule {
+						type   = "in"
+						action = "DROP"
+					}`, dport)
+			}
 
 			return []resource.TestStep{
 				{
@@ -457,7 +525,7 @@ func TestAccResourceClusterFirewallSecurityGroup(t *testing.T) {
 						resource "proxmox_virtual_environment_cluster_firewall_security_group" "test" {
 							name = %q
 							%s
-						}`, name, rules)),
+						}`, name, rules(`"80,22"`))),
 				},
 				{
 					Config: te.RenderConfig(fmt.Sprintf(`
@@ -469,7 +537,7 @@ func TestAccResourceClusterFirewallSecurityGroup(t *testing.T) {
 						resource "proxmox_cluster_firewall_security_group" "test" {
 							name = %q
 							%s
-						}`, name, rules)),
+						}`, name, rules(`["22", "80"]`))),
 					ConfigPlanChecks: resource.ConfigPlanChecks{
 						PreApply: []plancheck.PlanCheck{
 							plancheck.ExpectResourceAction(sgResource, plancheck.ResourceActionNoop),
@@ -480,9 +548,10 @@ func TestAccResourceClusterFirewallSecurityGroup(t *testing.T) {
 							"id":             name,
 							"rule.#":         "2",
 							"rule.0.comment": "Allow SSH",
+							"rule.0.dport.#": "2",
 							"rule.1.action":  "DROP",
 						}),
-						test.NoResourceAttributesSet(sgResource, []string{"comment", "rule.1.comment", "rule.0.dest"}),
+						test.NoResourceAttributesSet(sgResource, []string{"comment", "rule.1.comment", "rule.0.dest.#"}),
 					),
 				},
 			}

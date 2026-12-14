@@ -12,12 +12,17 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/stretchr/testify/require"
+
+	"github.com/bpg/terraform-provider-proxmox/fwprovider/types/stringset"
+	"github.com/bpg/terraform-provider-proxmox/proxmox/firewall"
 )
 
 // replayRuleOps applies ops with PVE's list semantics (pve-firewall src/PVE/API2/Firewall/Rules.pm): create unshifts,
@@ -196,7 +201,7 @@ func TestMoveSecurityGroupFromSDK(t *testing.T) {
 		"container_id": nil,
 		"rule": []map[string]any{{
 			"pos": 0, "security_group": "", "action": "ACCEPT", "type": "in", "comment": "Allow HTTP",
-			"dest": "", "dport": "80", "enabled": true, "iface": "", "log": "", "macro": "", "proto": "tcp",
+			"dest": "", "dport": "80, 22", "enabled": true, "iface": "", "log": "", "macro": "", "proto": "tcp",
 			"source": "", "sport": "",
 		}},
 	})
@@ -229,7 +234,7 @@ func TestMoveSecurityGroupFromSDK(t *testing.T) {
 	require.Len(t, rules, 1)
 	require.Equal(t, int64(0), rules[0].Pos.ValueInt64())
 	require.Equal(t, "Allow HTTP", rules[0].Comment.ValueString())
-	require.Equal(t, "80", rules[0].DPort.ValueString())
+	require.ElementsMatch(t, []string{"22", "80"}, rules[0].DPort.ValueList(ctx, &diags))
 	require.True(t, rules[0].Dest.IsNull())
 	require.True(t, rules[0].Enabled.ValueBool())
 }
@@ -245,4 +250,32 @@ func TestMoveSecurityGroupIgnoresOtherTypes(t *testing.T) {
 
 	require.False(t, resp.Diagnostics.HasError())
 	require.Nil(t, resp.TargetState.Raw.Type())
+}
+
+func TestRuleListOrderIsIgnored(t *testing.T) {
+	t.Parallel()
+
+	var diags diag.Diagnostics
+
+	// PVE holds the entries in a different order than the configured set.
+	current := []rule{ruleFromAPI(&firewall.RuleGetResponseData{
+		BaseRule: firewall.BaseRule{DPort: new("8080,80, 443"), Source: new("10.0.0.0/8,192.168.0.0/16")},
+		Action:   "ACCEPT",
+		Type:     "in",
+	})}
+
+	planned := ruleModel{
+		Action: types.StringValue("ACCEPT"),
+		Type:   types.StringValue("in"),
+		DPort:  stringset.NewValueList([]string{"443", "8080", "80"}, &diags),
+		Source: stringset.NewValueList([]string{"192.168.0.0/16", "10.0.0.0/8"}, &diags),
+	}
+	require.False(t, diags.HasError())
+
+	require.Empty(t, planRuleOps(current, []rule{planned.toRule()}))
+
+	got := current[0].toModel(0, &diags)
+	require.False(t, diags.HasError())
+	require.True(t, got.DPort.Equal(planned.DPort), "dport %v, want %v", got.DPort, planned.DPort)
+	require.True(t, got.Source.Equal(planned.Source), "source %v, want %v", got.Source, planned.Source)
 }

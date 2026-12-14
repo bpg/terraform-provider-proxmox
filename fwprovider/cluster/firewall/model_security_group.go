@@ -15,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
+	"github.com/bpg/terraform-provider-proxmox/fwprovider/types/stringset"
 	clusterfirewall "github.com/bpg/terraform-provider-proxmox/proxmox/cluster/firewall"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/firewall"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/helpers/ptr"
@@ -29,34 +30,36 @@ type securityGroupModel struct {
 }
 
 type ruleModel struct {
-	Pos     types.Int64  `tfsdk:"pos"`
-	Action  types.String `tfsdk:"action"`
-	Type    types.String `tfsdk:"type"`
-	Comment types.String `tfsdk:"comment"`
-	Dest    types.String `tfsdk:"dest"`
-	DPort   types.String `tfsdk:"dport"`
-	Enabled types.Bool   `tfsdk:"enabled"`
-	Log     types.String `tfsdk:"log"`
-	Macro   types.String `tfsdk:"macro"`
-	Proto   types.String `tfsdk:"proto"`
-	Source  types.String `tfsdk:"source"`
-	SPort   types.String `tfsdk:"sport"`
+	Pos     types.Int64     `tfsdk:"pos"`
+	Action  types.String    `tfsdk:"action"`
+	Type    types.String    `tfsdk:"type"`
+	Comment types.String    `tfsdk:"comment"`
+	Dest    stringset.Value `tfsdk:"dest"`
+	DPort   stringset.Value `tfsdk:"dport"`
+	Enabled types.Bool      `tfsdk:"enabled"`
+	Log     types.String    `tfsdk:"log"`
+	Macro   types.String    `tfsdk:"macro"`
+	Proto   types.String    `tfsdk:"proto"`
+	Source  stringset.Value `tfsdk:"source"`
+	SPort   stringset.Value `tfsdk:"sport"`
 }
 
 func ruleObjectType() types.ObjectType {
+	listType := stringset.Type{SetType: types.SetType{ElemType: types.StringType}}
+
 	return types.ObjectType{AttrTypes: map[string]attr.Type{
 		"pos":     types.Int64Type,
 		"action":  types.StringType,
 		"type":    types.StringType,
 		"comment": types.StringType,
-		"dest":    types.StringType,
-		"dport":   types.StringType,
+		"dest":    listType,
+		"dport":   listType,
 		"enabled": types.BoolType,
 		"log":     types.StringType,
 		"macro":   types.StringType,
 		"proto":   types.StringType,
-		"source":  types.StringType,
-		"sport":   types.StringType,
+		"source":  listType,
+		"sport":   listType,
 	}}
 }
 
@@ -89,7 +92,7 @@ func (m *securityGroupModel) fromAPI(
 	models := make([]ruleModel, len(rules))
 
 	for i, r := range rules {
-		models[i] = r.toModel(int64(i))
+		models[i] = r.toModel(int64(i), diags)
 
 		if i < len(prior) && strings.EqualFold(prior[i].Macro.ValueString(), r.Macro) {
 			models[i].Macro = prior[i].Macro
@@ -102,7 +105,8 @@ func (m *securityGroupModel) fromAPI(
 	m.Rules = list
 }
 
-// rule is a security group rule as PVE stores it. An empty string means the field is unset.
+// rule is a security group rule as PVE stores it. An empty string means the field is unset. Dest, DPort, Source and
+// SPort are comma-separated lists kept in canonical form (see canonicalList), so the order of entries never matters.
 type rule struct {
 	Action  string
 	Type    string
@@ -122,14 +126,14 @@ func ruleFromAPI(d *firewall.RuleGetResponseData) rule {
 		Action:  d.Action,
 		Type:    d.Type,
 		Comment: ptr.Or(d.Comment, ""),
-		Dest:    ptr.Or(d.Dest, ""),
-		DPort:   ptr.Or(d.DPort, ""),
+		Dest:    canonicalList(ptr.Or(d.Dest, "")),
+		DPort:   canonicalList(ptr.Or(d.DPort, "")),
 		Enabled: d.Enable != nil && bool(*d.Enable),
 		Log:     ptr.Or(d.Log, ""),
 		Macro:   ptr.Or(d.Macro, ""),
 		Proto:   ptr.Or(d.Proto, ""),
-		Source:  ptr.Or(d.Source, ""),
-		SPort:   ptr.Or(d.SPort, ""),
+		Source:  canonicalList(ptr.Or(d.Source, "")),
+		SPort:   canonicalList(ptr.Or(d.SPort, "")),
 	}
 }
 
@@ -138,31 +142,31 @@ func (m ruleModel) toRule() rule {
 		Action:  m.Action.ValueString(),
 		Type:    m.Type.ValueString(),
 		Comment: m.Comment.ValueString(),
-		Dest:    m.Dest.ValueString(),
-		DPort:   m.DPort.ValueString(),
+		Dest:    listFromSet(m.Dest),
+		DPort:   listFromSet(m.DPort),
 		Enabled: m.Enabled.ValueBool(),
 		Log:     m.Log.ValueString(),
 		Macro:   m.Macro.ValueString(),
 		Proto:   m.Proto.ValueString(),
-		Source:  m.Source.ValueString(),
-		SPort:   m.SPort.ValueString(),
+		Source:  listFromSet(m.Source),
+		SPort:   listFromSet(m.SPort),
 	}
 }
 
-func (r rule) toModel(pos int64) ruleModel {
+func (r rule) toModel(pos int64, diags *diag.Diagnostics) ruleModel {
 	return ruleModel{
 		Pos:     types.Int64Value(pos),
 		Action:  types.StringValue(r.Action),
 		Type:    types.StringValue(r.Type),
 		Comment: stringOrNull(r.Comment),
-		Dest:    stringOrNull(r.Dest),
-		DPort:   stringOrNull(r.DPort),
+		Dest:    setFromList(r.Dest, diags),
+		DPort:   setFromList(r.DPort, diags),
 		Enabled: types.BoolValue(r.Enabled),
 		Log:     stringOrNull(r.Log),
 		Macro:   stringOrNull(r.Macro),
 		Proto:   stringOrNull(r.Proto),
-		Source:  stringOrNull(r.Source),
-		SPort:   stringOrNull(r.SPort),
+		Source:  setFromList(r.Source, diags),
+		SPort:   setFromList(r.SPort, diags),
 	}
 }
 
@@ -336,6 +340,46 @@ func stringOrNull(s string) types.String {
 	}
 
 	return types.StringValue(s)
+}
+
+// canonicalList trims, deduplicates and sorts the entries of a PVE comma-separated list, so lists that differ only in
+// entry order compare equal.
+func canonicalList(list string) string {
+	var entries []string
+
+	for e := range strings.SplitSeq(list, ",") {
+		if e = strings.TrimSpace(e); e != "" {
+			entries = append(entries, e)
+		}
+	}
+
+	slices.Sort(entries)
+
+	return strings.Join(slices.Compact(entries), ",")
+}
+
+func listFromSet(v stringset.Value) string {
+	if v.IsNull() || v.IsUnknown() {
+		return ""
+	}
+
+	entries := make([]string, 0, len(v.Elements()))
+
+	for _, e := range v.Elements() {
+		if s, ok := e.(types.String); ok {
+			entries = append(entries, s.ValueString())
+		}
+	}
+
+	return canonicalList(strings.Join(entries, ","))
+}
+
+func setFromList(list string, diags *diag.Diagnostics) stringset.Value {
+	if list == "" {
+		return stringset.NullValue()
+	}
+
+	return stringset.NewValueList(strings.Split(list, ","), diags)
 }
 
 func ptrOrNil(s string) *string {
