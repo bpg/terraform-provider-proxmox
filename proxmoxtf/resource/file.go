@@ -938,32 +938,35 @@ func fileRead(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnosti
 			sourceFileBlock := sourceFile[0].(map[string]any)
 			sourceFilePath := sourceFileBlock[mkResourceVirtualEnvironmentFileSourceFilePath].(string)
 
-			fileModificationDate, fileSize, fileTag, err := readFileAttrs(ctx, sourceFilePath)
-			diags = append(diags, diag.FromErr(err)...)
-
-			if fileModificationDate != "" || fileSize != 0 || fileTag != "" {
-				// only when file from state exists
-				err = d.Set(mkResourceVirtualEnvironmentFileFileModificationDate, fileModificationDate)
-				diags = append(diags, diag.FromErr(err)...)
-				err = d.Set(mkResourceVirtualEnvironmentFileFileSize, fileSize)
-				diags = append(diags, diag.FromErr(err)...)
-				err = d.Set(mkResourceVirtualEnvironmentFileFileTag, fileTag)
-				diags = append(diags, diag.FromErr(err)...)
-			}
-
 			lastFileMD := d.Get(mkResourceVirtualEnvironmentFileFileModificationDate).(string)
 			lastFileSize := int64(d.Get(mkResourceVirtualEnvironmentFileFileSize).(int))
 			lastFileTag := d.Get(mkResourceVirtualEnvironmentFileFileTag).(string)
 
-			// just to make the logic easier to read
-			changed := false
-			if lastFileMD != "" && lastFileSize != 0 && lastFileTag != "" {
-				changed = lastFileMD != fileModificationDate || lastFileSize != fileSize || lastFileTag != fileTag
-			}
-
-			sourceFileBlock[mkResourceVirtualEnvironmentFileSourceFileChanged] = changed
-			err = d.Set(mkResourceVirtualEnvironmentFileSourceFile, sourceFile)
+			fileModificationDate, fileSize, fileTag, err := readFileAttrs(ctx, sourceFilePath)
 			diags = append(diags, diag.FromErr(err)...)
+
+			if err == nil {
+				sourceExists := fileModificationDate != "" || fileSize != 0 || fileTag != ""
+
+				changed := false
+				if sourceExists && lastFileMD != "" && lastFileSize != 0 && lastFileTag != "" {
+					changed = lastFileMD != fileModificationDate || lastFileSize != fileSize || lastFileTag != fileTag
+				}
+
+				if sourceExists && !changed {
+					// keep the stored attributes while the source differs, or a saved refresh would lose the replacement
+					err = d.Set(mkResourceVirtualEnvironmentFileFileModificationDate, fileModificationDate)
+					diags = append(diags, diag.FromErr(err)...)
+					err = d.Set(mkResourceVirtualEnvironmentFileFileSize, fileSize)
+					diags = append(diags, diag.FromErr(err)...)
+					err = d.Set(mkResourceVirtualEnvironmentFileFileTag, fileTag)
+					diags = append(diags, diag.FromErr(err)...)
+				}
+
+				sourceFileBlock[mkResourceVirtualEnvironmentFileSourceFileChanged] = changed
+				err = d.Set(mkResourceVirtualEnvironmentFileSourceFile, sourceFile)
+				diags = append(diags, diag.FromErr(err)...)
+			}
 
 			if diags.HasError() {
 				return diags
@@ -1039,6 +1042,16 @@ func readURL(
 		}
 
 		defer utils.CloseOrLogError(ctx)(res.Body)
+
+		if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
+			// same as a missing local file: the headers of an error response say nothing about the source
+			tflog.Warn(ctx, "source URL is not available, skipping the change check", map[string]any{
+				"url":    sourceFilePath,
+				"status": res.Status,
+			})
+
+			return "", 0, "", nil
+		}
 
 		fileModificationDate := ""
 		fileSize := res.ContentLength

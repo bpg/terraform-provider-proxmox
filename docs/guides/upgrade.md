@@ -47,6 +47,25 @@ After upgrading, a VM whose configuration sets `path_in_datastore` to a differen
 
 **Action required:** To keep the attached volume, set `path_in_datastore` to the value in the state before applying.
 
+### A changed `source_file` replaces the file again
+
+`proxmox_virtual_environment_file` is meant to replace the uploaded file when its `source_file` changes. Since v0.33.0 that check never fired, so a changed source was not noticed and the plan showed nothing. It works again:
+
+- For a local file, the provider compares the modification time and the size. It does not read the content, so a new modification time alone counts as a change, for example after `touch` or in a fresh `git clone`.
+- For a URL, it compares the `Last-Modified`, `Content-Length` and `ETag` headers, when the server sent both `Last-Modified` and `ETag` at upload.
+
+After upgrading, a file whose source differs from what the last apply saw is planned for replacement. Resources that take the file `id` in an attribute that forces replacement are replaced with it, for example a VM with `initialization.user_data_file_id` or a container with `operating_system.template_file_id`. A pipeline that clones the repository on every run gives each local file a new modification time, so it plans these replacements on every run.
+
+**Action required:** Review the first plan for replaced files and the VMs and containers that depend on them. To keep an uploaded file when its source changes, add this to the resource:
+
+```terraform
+lifecycle {
+  ignore_changes = [source_file[0].changed]
+}
+```
+
+For a small file such as a cloud-init snippet, `source_raw` with `data = file("...")` follows the content of the file and not its modification time.
+
 ## v0.126.0
 
 ### Cluster options `next_id` `unique` and `enforce` not in the configuration are removed
