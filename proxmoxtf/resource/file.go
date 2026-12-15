@@ -452,6 +452,14 @@ func fileCreate(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnos
 
 			defer utils.CloseOrLogError(ctx)(res.Body)
 
+			if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
+				return diag.Errorf(
+					"failed to download file from URL %q: server returned %s",
+					sourceFilePath,
+					res.Status,
+				)
+			}
+
 			tempDownloadedFile, err := os.CreateTemp(config.TempDir(), "download")
 			if err != nil {
 				return diag.FromErr(err)
