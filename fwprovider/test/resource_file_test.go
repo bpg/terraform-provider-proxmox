@@ -15,12 +15,14 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -599,6 +601,186 @@ func TestAccResourceFileLocalSourceChange(t *testing.T) {
 						),
 					},
 				},
+			},
+			{
+				// a new mtime with the same content is a change too
+				PreConfig: func() {
+					nextTime := time.Now().Add(2 * time.Minute)
+					require.NoError(t, os.Chtimes(snippetPath, nextTime, nextTime))
+				},
+				Config: config,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(
+							"proxmox_virtual_environment_file.local_change",
+							plancheck.ResourceActionReplace,
+						),
+					},
+				},
+				Check: checkRemoteContent(updatedContent),
+			},
+			{
+				// a source file that is gone is not a change
+				PreConfig: func() {
+					require.NoError(t, os.Remove(snippetPath))
+				},
+				Config: config,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(
+							"proxmox_virtual_environment_file.local_change",
+							plancheck.ResourceActionNoop,
+						),
+					},
+				},
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes("proxmox_virtual_environment_file.local_change", map[string]string{
+						"file_size":             strconv.Itoa(len(updatedContent)),
+						"source_file.0.changed": "false",
+					}),
+					checkRemoteContent(updatedContent),
+				),
+			},
+		},
+	})
+}
+
+func TestAccResourceFileURLSourceChange(t *testing.T) {
+	te := InitEnvironment(t)
+
+	initialContent := "#cloud-config\nhostname: initial\n"
+	updatedContent := "#cloud-config\nhostname: updated-content\n"
+	snippetName := SafeResourceName("snippet-url-change") + ".yaml"
+
+	// the provider downloads the source itself, so the server only has to be reachable from the test host
+	var (
+		mu       sync.Mutex
+		content  = initialContent
+		modified = time.Date(2026, time.January, 10, 12, 0, 0, 0, time.UTC)
+		etag     = `"v1"`
+		status   = http.StatusOK
+	)
+
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+
+		if status != http.StatusOK {
+			http.Error(w, "the source is not available", status)
+			return
+		}
+
+		w.Header().Set("ETag", etag)
+		http.ServeContent(w, r, snippetName, modified, strings.NewReader(content))
+	}))
+	t.Cleanup(source.Close)
+
+	t.Cleanup(func() {
+		err := te.NodeStorageClient().DeleteDatastoreFile(context.Background(), fmt.Sprintf("snippets/%s", snippetName)).Err()
+		if err != nil {
+			t.Logf("cleanup: failed to delete snippet %s: %v", snippetName, err)
+		}
+	})
+
+	te.AddTemplateVars(map[string]any{
+		"SnippetURL": source.URL + "/" + snippetName,
+	})
+
+	config := te.RenderConfig(`
+		resource "proxmox_virtual_environment_file" "url_change" {
+			content_type = "snippets"
+			datastore_id = "local"
+			node_name    = "{{.NodeName}}"
+			source_file {
+				path = "{{.SnippetURL}}"
+			}
+		}`)
+
+	checkRemoteContent := func(want string) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			out, err := te.SSHClient().ExecuteNodeCommands(
+				context.Background(),
+				te.NodeName,
+				[]string{"cat /var/lib/vz/snippets/" + snippetName},
+			)
+			if err != nil {
+				return fmt.Errorf("failed to read remote snippet %s: %w", snippetName, err)
+			}
+
+			if strings.TrimSpace(string(out)) != strings.TrimSpace(want) {
+				return fmt.Errorf("expected snippet content %q, got %q", strings.TrimSpace(want), strings.TrimSpace(string(out)))
+			}
+
+			return nil
+		}
+	}
+
+	expectAction := func(action plancheck.ResourceActionType) resource.ConfigPlanChecks {
+		return resource.ConfigPlanChecks{
+			PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectResourceAction("proxmox_virtual_environment_file.url_change", action),
+			},
+		}
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes("proxmox_virtual_environment_file.url_change", map[string]string{
+						"file_modification_date": "2026-01-10T12:00:00Z",
+						"file_size":              strconv.Itoa(len(initialContent)),
+						"file_tag":               "v1",
+						"source_file.0.changed":  "false",
+					}),
+					checkRemoteContent(initialContent),
+				),
+			},
+			{
+				// an error response has its own headers; they must not be read as a changed source
+				PreConfig: func() {
+					mu.Lock()
+					defer mu.Unlock()
+
+					status = http.StatusServiceUnavailable
+				},
+				Config:           config,
+				ConfigPlanChecks: expectAction(plancheck.ResourceActionNoop),
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes("proxmox_virtual_environment_file.url_change", map[string]string{
+						"file_tag":              "v1",
+						"source_file.0.changed": "false",
+					}),
+					checkRemoteContent(initialContent),
+				),
+			},
+			{
+				PreConfig: func() {
+					mu.Lock()
+					defer mu.Unlock()
+
+					status = http.StatusOK
+					content = updatedContent
+					modified = modified.Add(time.Hour)
+					etag = `"v2"`
+				},
+				Config:           config,
+				ConfigPlanChecks: expectAction(plancheck.ResourceActionReplace),
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes("proxmox_virtual_environment_file.url_change", map[string]string{
+						"file_modification_date": "2026-01-10T13:00:00Z",
+						"file_size":              strconv.Itoa(len(updatedContent)),
+						"file_tag":               "v2",
+						"source_file.0.changed":  "false",
+					}),
+					checkRemoteContent(updatedContent),
+				),
+			},
+			{
+				Config:           config,
+				ConfigPlanChecks: expectAction(plancheck.ResourceActionNoop),
 			},
 		},
 	})

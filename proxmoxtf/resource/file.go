@@ -946,14 +946,15 @@ func fileRead(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnosti
 			diags = append(diags, diag.FromErr(err)...)
 
 			if err == nil {
-				hasLastAttrs := lastFileMD != "" || lastFileSize > 0 || lastFileTag != ""
-				hasCurrentAttrs := fileModificationDate != "" || fileSize > 0 || fileTag != ""
-				changed := hasLastAttrs && hasCurrentAttrs &&
-					(lastFileMD != fileModificationDate || lastFileSize != fileSize || lastFileTag != fileTag)
+				sourceExists := fileModificationDate != "" || fileSize != 0 || fileTag != ""
 
-				if hasCurrentAttrs && !changed {
-					// Only record baseline metadata when the source file exists and has not drifted;
-					// preserving prior metadata when changed keeps refresh-then-plan idempotent.
+				changed := false
+				if sourceExists && lastFileMD != "" && lastFileSize != 0 && lastFileTag != "" {
+					changed = lastFileMD != fileModificationDate || lastFileSize != fileSize || lastFileTag != fileTag
+				}
+
+				if sourceExists && !changed {
+					// keep the stored attributes while the source differs, or a saved refresh would lose the replacement
 					err = d.Set(mkResourceVirtualEnvironmentFileFileModificationDate, fileModificationDate)
 					diags = append(diags, diag.FromErr(err)...)
 					err = d.Set(mkResourceVirtualEnvironmentFileFileSize, fileSize)
@@ -1041,6 +1042,16 @@ func readURL(
 		}
 
 		defer utils.CloseOrLogError(ctx)(res.Body)
+
+		if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
+			// same as a missing local file: the headers of an error response say nothing about the source
+			tflog.Warn(ctx, "source URL is not available, skipping the change check", map[string]any{
+				"url":    sourceFilePath,
+				"status": res.Status,
+			})
+
+			return "", 0, "", nil
+		}
 
 		fileModificationDate := ""
 		fileSize := res.ContentLength
