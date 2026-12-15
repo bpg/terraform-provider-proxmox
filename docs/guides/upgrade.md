@@ -39,6 +39,14 @@ This guide documents breaking changes across provider versions and the recommend
 
 ## v0.127.0
 
+### Cluster options tag settings not in the configuration are removed
+
+`proxmox_cluster_options` (and `proxmox_virtual_environment_cluster_options`) now manages the datacenter tag settings: `tag_style` (`tag-style`), `user_tag_access` (`user-tag-access`) and `registered_tags` (`registered-tags`). They are read back on refresh, and destroying the resource removes them. Before, the provider never sent or read them, so values set in the web UI or with `pvesh` were left alone.
+
+After upgrading, a cluster whose datacenter options have tag settings that the configuration does not set plans an update that removes them. Configurations on clusters without tag settings show no change. Creating the resource on a cluster with tag settings leaves them in place, and the next plan shows them being removed.
+
+**Action required:** To keep the settings, add them to the configuration before applying. Run `pvesh get /cluster/options` to see the current values.
+
 ### VM disk `path_in_datastore` set to another volume is applied
 
 When the `path_in_datastore` of an existing `disk` of `proxmox_virtual_environment_vm` was set to a volume other than the attached one, the plan showed no change. The provider now plans an in-place update and attaches the volume from the configuration. The previous volume is detached, not deleted.

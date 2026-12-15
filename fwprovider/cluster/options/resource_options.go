@@ -12,6 +12,8 @@ import (
 	"regexp"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/mapvalidator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -23,6 +25,7 @@ import (
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/config"
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/migration"
 	customtypes "github.com/bpg/terraform-provider-proxmox/fwprovider/types"
+	"github.com/bpg/terraform-provider-proxmox/fwprovider/types/stringset"
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/validators"
 	"github.com/bpg/terraform-provider-proxmox/proxmox"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/cluster"
@@ -274,6 +277,101 @@ func (r *clusterOptionsResource) Schema(
 				Description: "Cluster-wide notification settings.",
 				Optional:    true,
 			},
+			"registered_tags": tagSetAttribute(
+				"Tags that only users with the Sys.Modify privilege on / can set or remove. "+
+					"This also applies to tags listed in user_tag_access.user_allow_list.",
+				"Tags that only users with the `Sys.Modify` privilege on `/` can set or remove. "+
+					"This also applies to tags listed in `user_tag_access.user_allow_list`.",
+			),
+			"tag_style": schema.SingleNestedAttribute{
+				Description: "How guest tags are displayed and sorted.",
+				Optional:    true,
+				Attributes: map[string]schema.Attribute{
+					"case_sensitive": schema.BoolAttribute{
+						Description:         "Whether filtering for unique tags on update is case-sensitive (default is false).",
+						MarkdownDescription: "Whether filtering for unique tags on update is case-sensitive (default is `false`).",
+						Optional:            true,
+					},
+					"color_map": schema.MapNestedAttribute{
+						Description: "Colour overrides for tags, keyed by tag name.",
+						Optional:    true,
+						Validators: []validator.Map{
+							mapvalidator.SizeAtLeast(1),
+							mapvalidator.KeysAre(tagNameValidator()),
+						},
+						NestedObject: schema.NestedAttributeObject{
+							Attributes: map[string]schema.Attribute{
+								"background": schema.StringAttribute{
+									Description: "Background colour, as 6 hexadecimal digits without a leading # (e.g. c62828).",
+									MarkdownDescription: "Background colour, as 6 hexadecimal digits without a leading `#` " +
+										"(e.g. `c62828`).",
+									Required:   true,
+									Validators: []validator.String{tagColorValidator()},
+								},
+								"text": schema.StringAttribute{
+									Description: "Text colour, as 6 hexadecimal digits without a leading #. If unset, the web " +
+										"UI picks a colour that contrasts with the background.",
+									MarkdownDescription: "Text colour, as 6 hexadecimal digits without a leading `#`. If unset, " +
+										"the web UI picks a colour that contrasts with the background.",
+									Optional:   true,
+									Validators: []validator.String{tagColorValidator()},
+								},
+							},
+						},
+					},
+					"ordering": schema.StringAttribute{
+						Description: "How tags are sorted in the web UI and on update.",
+						MarkdownDescription: "How tags are sorted in the web UI and on update. " +
+							"Must be `config` | `alphabetical` (default is `alphabetical`).",
+						Optional: true,
+						Validators: []validator.String{stringvalidator.OneOf([]string{
+							"config",
+							"alphabetical",
+						}...)},
+					},
+					"shape": schema.StringAttribute{
+						Description: "How tags are drawn in the web UI resource tree.",
+						MarkdownDescription: "How tags are drawn in the web UI resource tree. Must be `full` (the whole tag) | " +
+							"`circle` (a circle in the background colour) | `dense` (a small rectangle, useful when guests " +
+							"have many tags) | `none` (tags are not shown) (default is `circle`).",
+						Optional: true,
+						Validators: []validator.String{stringvalidator.OneOf([]string{
+							"full",
+							"circle",
+							"dense",
+							"none",
+						}...)},
+					},
+				},
+			},
+			"user_tag_access": schema.SingleNestedAttribute{
+				Description: "Which tags users without the Sys.Modify privilege on / can set or remove on the guests they " +
+					"manage.",
+				MarkdownDescription: "Which tags users without the `Sys.Modify` privilege on `/` can set or remove on the " +
+					"guests they manage.",
+				Optional: true,
+				Attributes: map[string]schema.Attribute{
+					"user_allow": schema.StringAttribute{
+						Description: "Which tags users can use.",
+						MarkdownDescription: "Which tags users can use. Must be `none` (no tags) | `list` (tags in " +
+							"`user_allow_list`) | `existing` (tags in `user_allow_list` and tags already on guests) | " +
+							"`free` (any tag) (default is `free`).",
+						Optional: true,
+						Validators: []validator.String{stringvalidator.OneOf([]string{
+							"none",
+							"list",
+							"existing",
+							"free",
+						}...)},
+					},
+					"user_allow_list": tagSetAttribute(
+						"Tags users can set or remove when user_allow is list or existing. "+
+							"Tags also in registered_tags still require Sys.Modify on /.",
+						"Tags users can set or remove when `user_allow` is `list` or `existing`. "+
+							"Tags also in `registered_tags` still require `Sys.Modify` on `/`.",
+					),
+				},
+			},
 			"crs_ha": schema.StringAttribute{
 				Description: "Cluster resource scheduling setting for HA.",
 				MarkdownDescription: "Cluster resource scheduling setting for HA. Must be `static` | `basic` | " +
@@ -402,10 +500,31 @@ func (r *clusterOptionsResource) Create(
 
 	plan.ID = types.StringValue("cluster")
 
+	// Tag settings the plan sends nothing for: null, or an empty object.
+	unsetTags := plan.registeredTagsData() == ""
+	unsetTagStyle := plan.tagStyleData() == ""
+	unsetUserTagAccess := plan.userTagAccessData() == ""
+	registeredTags, tagStyle, userTagAccess := plan.RegisteredTags, plan.TagStyle, plan.UserTagAccess
+
 	r.read(ctx, &plan, &resp.Diagnostics)
 
 	if resp.Diagnostics.HasError() {
 		return
+	}
+
+	// Tag settings made outside Terraform, which are common, would make Create's result differ from a plan that sends
+	// nothing for them. Keep the planned values instead, so that the next plan shows them as drift rather than Create
+	// failing or removing them without a plan showing it.
+	if unsetTags {
+		plan.RegisteredTags = registeredTags
+	}
+
+	if unsetTagStyle {
+		plan.TagStyle = tagStyle
+	}
+
+	if unsetUserTagAccess {
+		plan.UserTagAccess = userTagAccess
 	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
@@ -475,6 +594,9 @@ func (r *clusterOptionsResource) Update(
 	checkCompositeDelete(plan.migrationData(), state.migrationData(), &toDelete, "migration")
 	checkCompositeDelete(plan.nextIDData(), state.nextIDData(), &toDelete, "next-id")
 	checkCompositeDelete(plan.notifyData(), state.notifyData(), &toDelete, "notify")
+	checkCompositeDelete(plan.registeredTagsData(), state.registeredTagsData(), &toDelete, "registered-tags")
+	checkCompositeDelete(plan.tagStyleData(), state.tagStyleData(), &toDelete, "tag-style")
+	checkCompositeDelete(plan.userTagAccessData(), state.userTagAccessData(), &toDelete, "user-tag-access")
 
 	attribute.CheckDelete(plan.EmailFrom, state.EmailFrom, &toDelete, "email_from")
 	attribute.CheckDelete(plan.Language, state.Language, &toDelete, "language")
@@ -544,6 +666,18 @@ func (r *clusterOptionsResource) Delete(
 
 	if state.notifyData() != "" {
 		toDelete = append(toDelete, "notify")
+	}
+
+	if state.registeredTagsData() != "" {
+		toDelete = append(toDelete, "registered-tags")
+	}
+
+	if state.tagStyleData() != "" {
+		toDelete = append(toDelete, "tag-style")
+	}
+
+	if state.userTagAccessData() != "" {
+		toDelete = append(toDelete, "user-tag-access")
 	}
 
 	if attribute.IsDefined(state.EmailFrom) {
@@ -647,4 +781,28 @@ func (r *clusterOptionsResourceShort) MoveState(ctx context.Context) []resource.
 			&schemaResp.Schema,
 		),
 	}
+}
+
+// tagSetAttribute returns an optional set of tag names, removed from the API when unset.
+func tagSetAttribute(desc, markdownDesc string) schema.SetAttribute {
+	a := stringset.ResourceAttribute(desc, markdownDesc, stringset.WithOptionalNonComputed())
+	a.Validators = append(a.Validators, setvalidator.ValueStringsAre(tagNameValidator()))
+
+	return a
+}
+
+// tagNameValidator checks a tag name against the pattern Proxmox VE accepts (PVE_TAG_RE in pve-common).
+func tagNameValidator() validator.String {
+	return stringvalidator.RegexMatches(
+		regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_+.\-]*$`),
+		"must start with a letter, digit or underscore, and contain only letters, digits and _ + . -",
+	)
+}
+
+// tagColorValidator checks a tag colour against the pattern Proxmox VE accepts in the tag-style color-map.
+func tagColorValidator() validator.String {
+	return stringvalidator.RegexMatches(
+		regexp.MustCompile(`^[0-9a-fA-F]{6}$`),
+		"must be 6 hexadecimal digits without a leading #",
+	)
 }

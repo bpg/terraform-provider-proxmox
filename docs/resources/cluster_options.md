@@ -35,6 +35,20 @@ resource "proxmox_cluster_options" "options" {
     package_replication        = "always"
     package_replication_target = "default-matcher"
   }
+  registered_tags = ["prod", "backup-exempt"]
+  tag_style = {
+    shape          = "full"
+    ordering       = "config"
+    case_sensitive = false
+    color_map = {
+      prod = { background = "c62828", text = "ffffff" }
+      dev  = { background = "2e7d32" }
+    }
+  }
+  user_tag_access = {
+    user_allow      = "list"
+    user_allow_list = ["dev", "test"]
+  }
 }
 ```
 
@@ -68,6 +82,9 @@ resource "proxmox_cluster_options" "options" {
 - `migration_type` (String) Cluster wide migration type. Must be `secure` | `insecure` (default is `secure`).
 - `next_id` (Attributes) The range for the next free VM ID auto-selection pool, and whether new guest IDs must be unique or within that range. (see [below for nested schema](#nestedatt--next_id))
 - `notify` (Attributes) Cluster-wide notification settings. (see [below for nested schema](#nestedatt--notify))
+- `registered_tags` (Set of String) Tags that only users with the `Sys.Modify` privilege on `/` can set or remove. This also applies to tags listed in `user_tag_access.user_allow_list`.
+- `tag_style` (Attributes) How guest tags are displayed and sorted. (see [below for nested schema](#nestedatt--tag_style))
+- `user_tag_access` (Attributes) Which tags users without the `Sys.Modify` privilege on `/` can set or remove on the guests they manage. (see [below for nested schema](#nestedatt--user_tag_access))
 
 ### Read-Only
 
@@ -95,6 +112,38 @@ Optional:
 - `package_updates_target` (String) Cluster-wide notification settings for the package updates target.
 - `replication` (String) Cluster-wide notification settings for replication. Must be `always` | `never`.
 - `replication_target` (String) Cluster-wide notification settings for the replication target.
+
+
+<a id="nestedatt--tag_style"></a>
+### Nested Schema for `tag_style`
+
+Optional:
+
+- `case_sensitive` (Boolean) Whether filtering for unique tags on update is case-sensitive (default is `false`).
+- `color_map` (Attributes Map) Colour overrides for tags, keyed by tag name. (see [below for nested schema](#nestedatt--tag_style--color_map))
+- `ordering` (String) How tags are sorted in the web UI and on update. Must be `config` | `alphabetical` (default is `alphabetical`).
+- `shape` (String) How tags are drawn in the web UI resource tree. Must be `full` (the whole tag) | `circle` (a circle in the background colour) | `dense` (a small rectangle, useful when guests have many tags) | `none` (tags are not shown) (default is `circle`).
+
+<a id="nestedatt--tag_style--color_map"></a>
+### Nested Schema for `tag_style.color_map`
+
+Required:
+
+- `background` (String) Background colour, as 6 hexadecimal digits without a leading `#` (e.g. `c62828`).
+
+Optional:
+
+- `text` (String) Text colour, as 6 hexadecimal digits without a leading `#`. If unset, the web UI picks a colour that contrasts with the background.
+
+
+
+<a id="nestedatt--user_tag_access"></a>
+### Nested Schema for `user_tag_access`
+
+Optional:
+
+- `user_allow` (String) Which tags users can use. Must be `none` (no tags) | `list` (tags in `user_allow_list`) | `existing` (tags in `user_allow_list` and tags already on guests) | `free` (any tag) (default is `free`).
+- `user_allow_list` (Set of String) Tags users can set or remove when `user_allow` is `list` or `existing`. Tags also in `registered_tags` still require `Sys.Modify` on `/`.
 
 ## Import
 
