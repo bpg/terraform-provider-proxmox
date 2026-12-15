@@ -19,7 +19,7 @@ This guide documents breaking changes across provider versions and the recommend
      required_providers {
        proxmox = {
          source  = "bpg/proxmox"
-         version = "~> 0.125.2" # x-release-please-version
+         version = "~> 0.126.0" # x-release-please-version
        }
      }
    }
@@ -37,6 +37,16 @@ This guide documents breaking changes across provider versions and the recommend
 
 -> **Tip:** Upgrade one minor version at a time when crossing multiple breaking changes. This makes it easier to isolate issues.
 
+## v0.127.0
+
+### VM disk `path_in_datastore` set to another volume is applied
+
+When the `path_in_datastore` of an existing `disk` of `proxmox_virtual_environment_vm` was set to a volume other than the attached one, the plan showed no change. The provider now plans an in-place update and attaches the volume from the configuration. The previous volume is detached, not deleted.
+
+After upgrading, a VM whose configuration sets `path_in_datastore` to a different volume than the attached one plans this update. A configuration that leaves `path_in_datastore` out, sets it to an empty string, or sets it to the attached volume shows no change.
+
+**Action required:** To keep the attached volume, set `path_in_datastore` to the value in the state before applying.
+
 ## v0.126.0
 
 ### Cluster options `next_id` `unique` and `enforce` not in the configuration are removed
@@ -46,6 +56,14 @@ This guide documents breaking changes across provider versions and the recommend
 Before, the flags were not read, so the plan showed nothing. They were still removed whenever an apply updated the resource, because the provider rewrites the whole `next-id` option.
 
 **Action required:** To keep the flags, add them to `next_id` before applying, for example `unique = true`.
+
+### Node firewall `tcpflags` defaults to `false`
+
+`proxmox_node_firewall` (or `proxmox_virtual_environment_node_firewall`) has a new `tcpflags` attribute, the host option that filters illegal combinations of TCP flags. Like the resource's other options it defaults to the Proxmox VE default, `false`, and destroying the resource now removes it from the node's firewall options. Before, the provider never sent or read `tcpflags`, so a value set in the web UI or with `pvesh` was left alone.
+
+After upgrading, a node firewall that does not set `tcpflags` and whose node has `tcpflags: 1` plans an update to `tcpflags = false`, which turns the filter off. Other node firewalls show no change.
+
+**Action required:** To keep the filter on, set `tcpflags = true` before applying.
 
 ## v0.125.2
 

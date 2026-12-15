@@ -209,7 +209,7 @@ The `mount_point.volume` attribute accepts three forms:
         Proxmox applies its own default to a new container, and a clone keeps the value of
         its source. Removing the attribute keeps the current value, removing the whole
         `cpu` block removes the setting from the container.
-- `description` - (Optional) The description.
+- `description` - (Optional) The description of the container. Defaults to an empty string. Changing it updates the container in place (no re-creation).
 - `disk` - (Optional) The root filesystem (rootfs) storage configuration.
     Selects the Proxmox storage pool the container's root volume is created
     on. Backend-agnostic — works with directory, LVM, LVM-thin, ZFS, Ceph
@@ -235,6 +235,8 @@ The `mount_point.volume` attribute accepts three forms:
         - `servers` - (Optional) The list of DNS servers.
     - `entrypoint` - (Optional) Command to run as init, optionally with arguments. It may start with an absolute path, relative path, or a binary in `$PATH`.
     - `hostname` - (Optional) The hostname. Must be a valid DNS name.
+        Changing it updates the container in place; a running container is rebooted for the change to
+        take effect.
     - `ip_config` - (Optional) The IP configuration (one block per network
         device).
         - `ipv4` - (Optional) The IPv4 configuration.
