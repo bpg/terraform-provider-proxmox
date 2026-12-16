@@ -178,7 +178,9 @@ output "ubuntu_vm_public_key" {
         in the physical drive). Use `none` to leave the CD-ROM drive empty.
     - `interface` - (Optional) A hardware interface to connect CD-ROM drive to (defaults to `ide3`).
       Must be one of `ideN`, `sataN`, `scsiN`, where N is the index of the interface.
-      Note that the `q35` machine type only supports `ide0` and `ide2` of the IDE interfaces.
+      On `q35`, `ide0` through `ide3` work with [qemu-server 8.0.7](https://github.com/proxmox/qemu-server/blob/c86d705295692bcaeb06fed38eb669dcc68d1d8a/debian/changelog#L1-L9)
+      or later. On older versions, override the default with `ide0` or `ide2` to avoid a
+      [VM startup failure](https://github.com/proxmox/qemu-server/commit/b155086bd8c408ca03673e9ae9339c32ef1f99fc).
 - `clone` - (Optional) The cloning configuration.
     - `datastore_id` - (Optional) The identifier for the target datastore.
     - `node_name` - (Optional) The name of the source node (leave blank, if
