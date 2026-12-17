@@ -218,6 +218,7 @@ const (
 
 	mkEFIDisk                           = "efi_disk"
 	mkEFIDiskDatastoreID                = "datastore_id"
+	mkEFIDiskImportFrom                 = "import_from"
 	mkEFIDiskFileFormat                 = "file_format"
 	mkEFIDiskType                       = "type"
 	mkEFIDiskPreEnrolledKeys            = "pre_enrolled_keys"
@@ -778,6 +779,16 @@ func VM() *schema.Resource {
 						Optional:         true,
 						Computed:         true,
 						ValidateDiagFunc: validators.FileFormat(),
+					},
+					mkEFIDiskImportFrom: {
+						Type:        schema.TypeString,
+						Description: "Source volume ID or absolute node path of a prepared EFI variable store for a new VM",
+						Optional:    true,
+						WriteOnly:   true,
+						ValidateDiagFunc: validation.ToDiagFunc(validation.StringMatch(
+							regexp.MustCompile(`^([a-zA-Z0-9][a-zA-Z0-9._-]*:|/)[^,=[:space:]]+$`),
+							"expected a volume ID or an absolute node path without commas, equals signs or whitespace",
+						)),
 					},
 					mkEFIDiskType: {
 						Type:        schema.TypeString,
@@ -1797,6 +1808,7 @@ func VM() *schema.Resource {
 					return !d.Get(mkMigrate).(bool)
 				},
 			),
+			efiImportDiff,
 			forceNewOnTPMVersionChange,
 			forceNewOnEFIDiskTypeChange,
 		),
@@ -3365,6 +3377,12 @@ func vmCreateCustom(ctx context.Context, d *schema.ResourceData, m any) diag.Dia
 		watchdogObject = &vms.CustomWatchdogDevice{
 			Action: &watchdogAction,
 			Model:  &watchdogModel,
+		}
+	}
+
+	if efiDisk != nil {
+		if err := setEFIImportSource(efiDisk, d.GetRawConfig()); err != nil {
+			return diag.FromErr(err)
 		}
 	}
 

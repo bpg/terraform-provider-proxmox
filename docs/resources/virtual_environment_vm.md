@@ -322,6 +322,11 @@ output "ubuntu_vm_public_key" {
         new datastore. A running VM keeps running, unless another change in the
         same apply needs a shutdown.
     - `file_format` (Optional) The file format (defaults to `raw`).
+    - `import_from` (Optional, write-only) A Proxmox volume ID or absolute path
+        **on the node** to a prepared EFI variable store. Used once when creating
+        a VM. Changing this value never reseeds an existing disk. Requires a
+        client with write-only argument support and a PVE version that accepts
+        `import-from` for `efidisk0`. See [Prepared EFI variables](#prepared-efi-variables).
     - `type` (Optional) Size and type of the OVMF EFI disk. `4m` is newer and
         recommended, and required for Secure Boot. For backwards compatibility
         use `2m`. Ignored for VMs with cpu.architecture=`aarch64` (defaults
@@ -905,6 +910,37 @@ resource "proxmox_virtual_environment_vm" "uefi_vm" {
 available there. The provider still defaults `bios` to `seabios`, so set
 `bios = "ovmf"` explicitly together with `cpu.architecture = "aarch64"`.
 `efi_disk.type` is ignored on `aarch64`.
+
+### Prepared EFI variables
+
+Use a compatible raw variable store with public certificates only. Choose the
+matching firmware size and enrollment flag. Proxmox must
+be able to read the source. Absolute paths may require elevated privileges.
+Never put private keys in the image or configuration.
+
+```hcl
+resource "proxmox_virtual_environment_vm" "prepared" {
+  node_name = "pve"
+  started   = false
+  on_boot   = false
+  machine   = "q35"
+  bios      = "ovmf"
+
+  efi_disk {
+    datastore_id      = "local-lvm"
+    file_format       = "raw"
+    type              = "4m"
+    pre_enrolled_keys = true
+    import_from       = "local:import/vars.raw"
+  }
+}
+```
+
+The source is unavailable for clones. Terraform import reads the existing disk.
+A change to `import_from` alone produces no update. Ordinary VM updates leave
+guest changes to PK, KEK and db intact. A replacement VM consumes the source
+again, so check the image before approving a replacement. The resource omits
+the source from state. Paths can still appear in configuration or plan inputs.
 
 ## Pool Management
 

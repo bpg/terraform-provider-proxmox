@@ -8,6 +8,7 @@ package vms
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -21,6 +22,9 @@ type CustomEFIDisk struct {
 	Format          *string           `json:"format,omitempty"            url:"format,omitempty"`
 	Type            *string           `json:"efitype,omitempty"           url:"efitype,omitempty"`
 	PreEnrolledKeys *types.CustomBool `json:"pre-enrolled-keys,omitempty" url:"pre-enrolled-keys,omitempty,int"`
+
+	// ImportFrom is consumed by PVE at allocation time and never returned by GET.
+	ImportFrom *string `json:"-" url:"-"`
 }
 
 // EncodeValues converts a CustomEFIDisk struct to a URL value.
@@ -31,6 +35,18 @@ func (r *CustomEFIDisk) EncodeValues(key string, v *url.Values) error {
 
 	if r.Format != nil {
 		values = append(values, fmt.Sprintf("format=%s", *r.Format))
+	}
+
+	if r.ImportFrom != nil {
+		if !strings.HasSuffix(r.FileVolume, ":0") || r.Type == nil || r.PreEnrolledKeys == nil {
+			return errors.New("EFI import requires storage:0, efitype and pre-enrolled-keys")
+		}
+
+		if *r.ImportFrom == "" || strings.ContainsAny(*r.ImportFrom, ",= \t\n\r") {
+			return errors.New("invalid EFI import source")
+		}
+
+		values = append(values, "import-from="+*r.ImportFrom)
 	}
 
 	if r.Type != nil {
@@ -58,6 +74,7 @@ func (r *CustomEFIDisk) UnmarshalJSON(b []byte) error {
 		return fmt.Errorf("failed to unmarshal CustomEFIDisk: %w", err)
 	}
 
+	*r = CustomEFIDisk{}
 	pairs := strings.Split(s, ",")
 
 	for i, p := range pairs {
