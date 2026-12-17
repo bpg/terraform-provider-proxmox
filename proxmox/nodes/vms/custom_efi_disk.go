@@ -8,6 +8,7 @@ package vms
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -17,6 +18,7 @@ import (
 
 // CustomEFIDisk handles QEMU EFI disk parameters.
 type CustomEFIDisk struct {
+	MSCert          *string           `json:"ms-cert,omitempty"           url:"ms-cert,omitempty"`
 	FileVolume      string            `json:"file"                        url:"file"`
 	Format          *string           `json:"format,omitempty"            url:"format,omitempty"`
 	Type            *string           `json:"efitype,omitempty"           url:"efitype,omitempty"`
@@ -45,6 +47,14 @@ func (r *CustomEFIDisk) EncodeValues(key string, v *url.Values) error {
 		}
 	}
 
+	if r.MSCert != nil {
+		if *r.MSCert == "" || strings.ContainsAny(*r.MSCert, ",= \t\n\r") {
+			return errors.New("invalid EFI certificate profile")
+		}
+
+		values = append(values, "ms-cert="+*r.MSCert)
+	}
+
 	v.Add(key, strings.Join(values, ","))
 
 	return nil
@@ -58,6 +68,7 @@ func (r *CustomEFIDisk) UnmarshalJSON(b []byte) error {
 		return fmt.Errorf("failed to unmarshal CustomEFIDisk: %w", err)
 	}
 
+	*r = CustomEFIDisk{}
 	pairs := strings.Split(s, ",")
 
 	for i, p := range pairs {
@@ -76,6 +87,8 @@ func (r *CustomEFIDisk) UnmarshalJSON(b []byte) error {
 			case "efitype":
 				t := strings.ToLower(v[1])
 				r.Type = &t
+			case "ms-cert":
+				r.MSCert = &v[1]
 			case "pre-enrolled-keys":
 				r.PreEnrolledKeys = types.CustomBool(v[1] == "1").Pointer()
 			}

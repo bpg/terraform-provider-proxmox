@@ -326,6 +326,12 @@ output "ubuntu_vm_public_key" {
         recommended, and required for Secure Boot. For backwards compatibility
         use `2m`. Ignored for VMs with cpu.architecture=`aarch64` (defaults
         to `2m`).
+    - `ms_cert` (Optional) Microsoft UEFI certificate marker for a new VM
+        (`2011`, `2023`, `2023w` or `2023k`, subject to host support).
+        Omit this argument to use the value reported by Proxmox. Setting the
+        marker does not install or verify certificates. Verify enrollment
+        separately in the guest. Clones inherit the existing disk. Changing
+        the marker on an existing VM is rejected.
     - `pre_enrolled_keys` (Optional) Use an EFI vars template with
         distribution-specific and Microsoft Standard keys enrolled, if used with
         EFI type=`4m`. For VMs with cpu.architecture=`aarch64` this requires

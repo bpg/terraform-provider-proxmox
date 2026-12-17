@@ -220,6 +220,7 @@ const (
 	mkEFIDiskDatastoreID                = "datastore_id"
 	mkEFIDiskFileFormat                 = "file_format"
 	mkEFIDiskType                       = "type"
+	mkEFIDiskMSCert                     = "ms_cert"
 	mkEFIDiskPreEnrolledKeys            = "pre_enrolled_keys"
 	mkTPMState                          = "tpm_state"
 	mkTPMStateDatastoreID               = "datastore_id"
@@ -788,6 +789,15 @@ func VM() *schema.Resource {
 							"2m",
 							"4m",
 						}, true)),
+					},
+					mkEFIDiskMSCert: {
+						Type:        schema.TypeString,
+						Description: "Microsoft UEFI certificate marker for a new EFI disk",
+						Optional:    true,
+						Computed:    true,
+						ValidateDiagFunc: validation.ToDiagFunc(validation.StringInSlice([]string{
+							"2011", "2023", "2023w", "2023k",
+						}, false)),
 					},
 					mkEFIDiskPreEnrolledKeys: {
 						Type: schema.TypeBool,
@@ -1798,6 +1808,7 @@ func VM() *schema.Resource {
 				},
 			),
 			forceNewOnTPMVersionChange,
+			efiMSCertDiff,
 			forceNewOnEFIDiskTypeChange,
 		),
 		Importer: &schema.ResourceImporter{
@@ -3155,6 +3166,14 @@ func vmCreateCustom(ctx context.Context, d *schema.ResourceData, m any) diag.Dia
 			FileVolume:      fmt.Sprintf("%s:1", datastoreID),
 			Format:          &fileFormat,
 			PreEnrolledKeys: &preEnrolledKeys,
+		}
+
+		if marker := configuredEFIMSCert(d.GetRawConfig()); !marker.IsNull() {
+			if !marker.IsKnown() {
+				return diag.Errorf("efi_disk.ms_cert must be known at create time")
+			}
+
+			efiDisk.MSCert = new(marker.AsString())
 		}
 	}
 
@@ -4848,6 +4867,10 @@ func vmReadCustom(
 			efiDisk[mkEFIDiskPreEnrolledKeys] = *vmConfig.EFIDisk.PreEnrolledKeys
 		} else {
 			efiDisk[mkEFIDiskPreEnrolledKeys] = false
+		}
+
+		if vmConfig.EFIDisk.MSCert != nil {
+			efiDisk[mkEFIDiskMSCert] = *vmConfig.EFIDisk.MSCert
 		}
 
 		currentEfiDisk := d.Get(mkEFIDisk).([]any)
