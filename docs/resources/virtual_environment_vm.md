@@ -752,6 +752,24 @@ apply.
 The `local-lvm` is the **default datastore** for many configuration blocks, including `initialization` and `tpm_state`, which may not seem to be related to "storage".
 If you do not have `local-lvm` configured in your environment, you may need to explicitly set the `datastore_id` in such blocks to a different value.
 
+### Interrupted VM creation
+
+If Proxmox accepted a create request but the response was lost, the VM may
+exist even though creation failed in Terraform. Check the original task,
+the VM configuration and ownership before retrying. A VM ID alone cannot
+identify the owner. The provider only retries a create request after a
+recognized timeout waiting for a lock.
+
+If the task succeeded and you verified that this VM belongs to the resource,
+import it and review the plan. This example uses VM 123 on node `pve`.
+
+```hcl
+import {
+  to = proxmox_virtual_environment_vm.example
+  id = "pve/123"
+}
+```
+
 ### Cloning
 
 When cloning an existing virtual machine, whether it's a template or not, the

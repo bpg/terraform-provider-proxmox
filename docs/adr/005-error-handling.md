@@ -274,6 +274,10 @@ Key behaviors of `DoTask`:
   create). It matches the task failure of a retry that follows a failed dispatch, and its predicate must name the
   object, not just "already exists"
 
+VM creation (`CreateVM`) retries a failed dispatch only on `IsLockTimeout`. A proxy timeout may hide an accepted
+POST. An occupied ID on a second attempt cannot establish ownership of the VM, even after a lock timeout. Do not
+use `WithAlreadyDoneCheck` for this operation. Require a nonempty task ID before waiting for the create task.
+
 VM config update (`UpdateVM`) is a task, not a synchronous call. PVE runs `PUT /config` for a VM inside the HTTP
 request and drops the request after 30 seconds while the update carries on. `POST /config` runs the same update in a
 worker. The provider sends it with `background_delay`, so PVE waits a few seconds for the worker inside the request:
@@ -303,9 +307,10 @@ Do not retry on:
 - 4xx client errors (except specific known-transient messages)
 - `ErrResourceDoesNotExist` (unless polling for creation)
 - Authentication failures (401, 403)
-- "got no worker upid" on a VM create, container create or container clone: PVE has already written the new guest's
-  config with `lock: create` (and locked the clone source), so the retry only finds that config. Fail with the root
-  cleanup commands (`qm`/`pct unlock` and `destroy`) in the error
+- "got no worker upid" on a VM create, container create or container clone. PVE has already written the new guest's
+  config with `lock: create` (and locked the clone source), so the retry only finds that config. For VMs, report the
+  error and direct the operator to check the task history and ownership before cleanup. For containers, include
+  the existing `pct unlock` and `pct destroy` instructions
 
 > **Delete predicate trap:** `ErrResourceDoesNotExist` can arrive via HTTP 500 (not just 404) because `proxmox/api/client.go` uses `errors.Join(ErrResourceDoesNotExist, httpError)` for 500 responses containing "does not exist". This means `IsTransientAPIError` alone will match these errors (it checks for 5xx). Delete operations must use a combined predicate:
 >

@@ -51,9 +51,21 @@ func TestCreateVMRetry(t *testing.T) {
 			wantPosts: 1,
 		},
 		{
-			// the first create may have gone through, so "already exists" on the retry counts as done
-			name:      "proxy timeout is retried",
+			name:      "empty task ID is not a successful create",
+			responses: []response{{http.StatusOK, ""}},
+			wantErr:   api.ErrNoDataObjectInResponse.Error(),
+			wantPosts: 1,
+		},
+		{
+			name:      "proxy timeout does not establish ownership",
 			responses: []response{{596, ""}, alreadyExists},
+			wantErr:   "HTTP 596",
+			wantPosts: 1,
+		},
+		{
+			name:      "lock timeout followed by an occupied ID still fails",
+			responses: []response{{http.StatusInternalServerError, "can't lock file - got timeout"}, alreadyExists},
+			wantErr:   "already exists",
 			wantPosts: 2,
 		},
 	}
@@ -71,7 +83,9 @@ func TestCreateVMRetry(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(res.code)
 
-				if res.message != "" {
+				if res.code == http.StatusOK {
+					assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"data": ""}))
+				} else if res.message != "" {
 					assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"data": nil, "message": res.message}))
 				}
 			})
