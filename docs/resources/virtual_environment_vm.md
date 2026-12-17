@@ -170,7 +170,11 @@ output "ubuntu_vm_public_key" {
     - `ovmf` - OVMF (UEFI).
     - `seabios` - SeaBIOS.
 - `boot_order` - (Optional) Specify a list of devices to boot from in the order they appear in the list.
-- `cdrom` - (Optional) The CD-ROM configuration.
+- `cdrom` - (Optional) Repeat this block for each CD-ROM drive. Each drive
+    needs a unique interface, also distinct from disks and the cloud-init drive.
+    Removing a block detaches that drive. Reordering blocks leaves the existing
+    drives in place. Clones keep inherited drives on unconfigured interfaces.
+    Import discovers optical drives in interface order.
     - `enabled` - (Optional) Whether to enable the CD-ROM drive (defaults
         to `false`). *Deprecated*. The attribute will be removed in the next version of the provider.
         Set `file_id` to `none` to leave the CD-ROM drive empty.
@@ -777,6 +781,30 @@ to force the migration step to migrate all disks to a specific datastore on the
 target node. If you need certain disks to be on specific datastores, set
 the `datastore_id` argument of the disks in the `disks` block to move the disks
 to the correct datastore after the cloning and migrating succeeded.
+
+## Example: Multiple CD-ROM drives
+
+Choose the boot device explicitly to keep the data ISO out of the boot order.
+Change one `file_id` to swap media, or set it to `"none"` to eject the ISO.
+
+```hcl
+resource "proxmox_virtual_environment_vm" "installer" {
+  node_name  = "pve"
+  started    = false
+  on_boot    = false
+  boot_order = ["ide2"]
+
+  cdrom {
+    interface = "ide2"
+    file_id   = "local:iso/installer.iso"
+  }
+
+  cdrom {
+    interface = "sata1"
+    file_id   = "local:iso/data.iso"
+  }
+}
+```
 
 ## Example: Attached disks
 

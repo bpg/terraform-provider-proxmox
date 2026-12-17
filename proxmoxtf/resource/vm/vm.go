@@ -11,7 +11,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -548,9 +547,10 @@ func VM() *schema.Resource {
 			ValidateDiagFunc: BIOSValidator(),
 		},
 		mkCDROM: {
-			Type:        schema.TypeList,
-			Description: "The CDROM drive",
-			Optional:    true,
+			Type:             schema.TypeList,
+			Description:      "CD-ROM drives identified by interface",
+			DiffSuppressFunc: suppressCDROMReorder,
+			Optional:         true,
 			DefaultFunc: func() (any, error) {
 				return []any{
 					map[string]any{
@@ -588,8 +588,6 @@ func VM() *schema.Resource {
 					},
 				},
 			},
-			MaxItems: 1,
-			MinItems: 0,
 		},
 		mkClone: {
 			Type:        schema.TypeList,
@@ -1772,6 +1770,7 @@ func VM() *schema.Resource {
 		CustomizeDiff: customdiff.All(
 			customdiff.All(network.CustomizeDiff()...),
 			initializationInterfaceCollisionDiff,
+			cdromCollisionDiff,
 			WaitForIPFilterDiff(mkAgent+".0."+mkAgentWaitForIP),
 			customdiff.ForceNewIf(
 				mkVMID,
@@ -1960,30 +1959,6 @@ func findExistingCloudInitDrive(vmConfig *vms.GetResponseData, vmID int, default
 	}
 
 	return defaultValue, nil
-}
-
-// findExistingCDROM returns the first (sorted) interface holding a non-cloud-init CD-ROM, or "" if there is none.
-func findExistingCDROM(vmConfig *vms.GetResponseData, vmID int) string {
-	devs := vmConfig.StorageDevices.Filter(func(device *vms.CustomStorageDevice) bool {
-		return device.Media != nil && *device.Media == "cdrom" && !device.IsCloudInitDrive(vmID)
-	})
-
-	ifaces := slices.Sorted(maps.Keys(devs))
-	if len(ifaces) == 0 {
-		return ""
-	}
-
-	return ifaces[0]
-}
-
-// Return a pointer to the storage device configuration based on a name. The device name is assumed to be a
-// valid ide, sata, or scsi interface name.
-func getStorageDevice(vmConfig *vms.GetResponseData, deviceName string) *vms.CustomStorageDevice {
-	if dev, ok := vmConfig.StorageDevices[deviceName]; ok {
-		return dev
-	}
-
-	return nil
 }
 
 // Delete IDE interfaces that can then be used for CloudInit. The first interface will always
@@ -2604,24 +2579,6 @@ func vmCreateClone(ctx context.Context, d *schema.ResourceData, m any) diag.Diag
 		updateBody.SCSIHardware = &scsiHardware
 	}
 
-	if len(cdrom) > 0 && cdrom[0] != nil {
-		cdromBlock := cdrom[0].(map[string]any)
-
-		cdromFileID := cdromBlock[mkCDROMFileID].(string)
-		cdromInterface := cdromBlock[mkCDROMInterface].(string)
-
-		if cdromFileID == "" {
-			cdromFileID = "cdrom"
-		}
-
-		cdromMedia := "cdrom"
-
-		ideDevices[cdromInterface] = &vms.CustomStorageDevice{
-			FileVolume: cdromFileID,
-			Media:      &cdromMedia,
-		}
-	}
-
 	if len(cpu) > 0 && cpu[0] != nil {
 		cpuBlock := cpu[0].(map[string]any)
 
@@ -2676,6 +2633,15 @@ func vmCreateClone(ctx context.Context, d *schema.ResourceData, m any) diag.Diag
 		return diag.FromErr(err)
 	}
 
+	files, _ := cdromFiles(cdrom)
+	if err := checkCDROMSlots(files, vmConfig, vmID); err != nil {
+		return diag.FromErr(err)
+	}
+
+	for slot, file := range files {
+		ideDevices[slot] = opticalDrive(file)
+	}
+
 	if len(initialization) > 0 && initialization[0] != nil {
 		tflog.Trace(ctx, "Preparing the CloudInit configuration")
 
@@ -2687,6 +2653,10 @@ func vmCreateClone(ctx context.Context, d *schema.ResourceData, m any) diag.Diag
 		existingInterface, _ := findExistingCloudInitDrive(vmConfig, vmID, "ide2")
 		if initializationInterface == "" {
 			initializationInterface = existingInterface
+		}
+
+		if _, ok := files[initializationInterface]; ok {
+			return diag.Errorf("CD-ROM interface %q collides with initialization", initializationInterface)
 		}
 
 		tflog.Trace(ctx, fmt.Sprintf("CloudInit IDE interface is '%s'", initializationInterface))
@@ -3093,19 +3063,7 @@ func vmCreateCustom(ctx context.Context, d *schema.ResourceData, m any) diag.Dia
 
 	bios := d.Get(mkBIOS).(string)
 
-	cdromFileID := ""
-	cdromInterface := ""
-
-	cdrom := d.Get(mkCDROM).([]any)
-	if len(cdrom) > 0 {
-		cdromBlock := cdrom[0].(map[string]any)
-		cdromFileID = cdromBlock[mkCDROMFileID].(string)
-		cdromInterface = cdromBlock[mkCDROMInterface].(string)
-
-		if cdromFileID == "" {
-			cdromFileID = "cdrom"
-		}
-	}
+	files, slots := cdromFiles(d.Get(mkCDROM).([]any))
 
 	initializationFileVolume := ""
 	initializationInterface := ""
@@ -3274,9 +3232,7 @@ func vmCreateCustom(ctx context.Context, d *schema.ResourceData, m any) diag.Dia
 	bootOrder := d.Get(mkBootOrder).([]any)
 
 	if len(bootOrder) == 0 {
-		if cdromInterface != "" {
-			bootOrderConverted = []string{cdromInterface}
-		}
+		bootOrderConverted = append(bootOrderConverted, slots...)
 
 		if _, ok := diskDeviceObjects["ide0"]; ok {
 			bootOrderConverted = append(bootOrderConverted, "ide0")
@@ -3309,8 +3265,6 @@ func vmCreateCustom(ctx context.Context, d *schema.ResourceData, m any) diag.Dia
 		cpuFlagsConverted[fi] = flag.(string)
 	}
 
-	cdromMedia := "cdrom"
-
 	if initializationInterface != "" {
 		device := &vms.CustomStorageDevice{
 			FileVolume: initializationFileVolume,
@@ -3323,11 +3277,12 @@ func vmCreateCustom(ctx context.Context, d *schema.ResourceData, m any) diag.Dia
 		diskDeviceObjects[initializationInterface] = device
 	}
 
-	if cdromInterface != "" {
-		diskDeviceObjects[cdromInterface] = &vms.CustomStorageDevice{
-			FileVolume: cdromFileID,
-			Media:      &cdromMedia,
+	for slot, file := range files {
+		if _, used := diskDeviceObjects[slot]; used {
+			return diag.Errorf("CD-ROM interface %q is already in use", slot)
 		}
+
+		diskDeviceObjects[slot] = opticalDrive(file)
 	}
 
 	var memorySharedObject *vms.CustomSharedMemory
@@ -4627,46 +4582,8 @@ func vmReadCustom(
 		diags = append(diags, diag.FromErr(err)...)
 	}
 
-	// Compare the IDE devices to the CD-ROM configurations stored in the state.
-	currentInterface := dvCDROMInterface
-
-	currentCDROM := d.Get(mkCDROM).([]any)
-	if len(currentCDROM) > 0 && currentCDROM[0] != nil {
-		currentBlock := currentCDROM[0].(map[string]any)
-		currentInterface = currentBlock[mkCDROMInterface].(string)
-	} else if importing {
-		if iface := findExistingCDROM(vmConfig, vmID); iface != "" {
-			currentInterface = iface
-		}
-	}
-
-	cdromIDEDevice := getStorageDevice(vmConfig, currentInterface)
-
-	if cdromIDEDevice != nil {
-		cdrom := make([]any, 1)
-		cdromBlock := map[string]any{}
-
-		if len(clone) == 0 || len(currentCDROM) > 0 {
-			cdromBlock[mkCDROMFileID] = cdromIDEDevice.FileVolume
-			cdromBlock[mkCDROMInterface] = currentInterface
-
-			if len(currentCDROM) > 0 && currentCDROM[0] != nil {
-				currentBlock := currentCDROM[0].(map[string]any)
-
-				if currentBlock[mkCDROMFileID] == "" {
-					cdromBlock[mkCDROMFileID] = ""
-				}
-			}
-
-			cdrom[0] = cdromBlock
-
-			err := d.Set(mkCDROM, cdrom)
-			diags = append(diags, diag.FromErr(err)...)
-		}
-	} else {
-		err := d.Set(mkCDROM, []any{})
-		diags = append(diags, diag.FromErr(err)...)
-	}
+	drives := cdromState(vmConfig.StorageDevices, vmID, d.Get(mkCDROM).([]any), importing)
+	diags = append(diags, diag.FromErr(d.Set(mkCDROM, drives))...)
 
 	// Compare the CPU configuration to the one stored in the state.
 	cpu := map[string]any{}
@@ -6465,56 +6382,20 @@ func vmUpdate(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnosti
 		rebootRequired = true
 	}
 
-	// Prepare the new CD-ROM configuration.
-
 	if d.HasChange(mkCDROM) {
-		cdromBlock, err := structure.GetSchemaBlock(
-			resource,
-			d,
-			[]string{mkCDROM},
-			0,
-			true,
-		)
-		if err != nil {
+		old, next := d.GetChange(mkCDROM)
+		before, _ := cdromFiles(old.([]any))
+		after, _ := cdromFiles(next.([]any))
+
+		if err := checkCDROMSlots(before, vmConfig, vmID); err != nil {
 			return diag.FromErr(err)
 		}
 
-		cdromFileID := cdromBlock[mkCDROMFileID].(string)
-		cdromInterface := cdromBlock[mkCDROMInterface].(string)
-
-		old, _ := d.GetChange(mkCDROM)
-
-		// The block was removed from the configuration: detach the drive instead of rewriting it
-		// with the default file ID, which would pass the host's physical CD-ROM through.
-		cdromRemoved := len(d.Get(mkCDROM).([]any)) == 0
-
-		if len(old.([]any)) > 0 && old.([]any)[0] != nil {
-			oldList := old.([]any)[0]
-			oldBlock := oldList.(map[string]any)
-
-			// If the interface is not set, use the default, for backward compatibility.
-			oldInterface, ok := oldBlock[mkCDROMInterface].(string)
-			if !ok || oldInterface == "" {
-				oldInterface = dvCDROMInterface
-			}
-
-			if cdromRemoved || oldInterface != cdromInterface {
-				del = append(del, oldInterface)
-			}
+		if err := checkCDROMSlots(after, vmConfig, vmID); err != nil {
+			return diag.FromErr(err)
 		}
 
-		if !cdromRemoved {
-			if cdromFileID == "" {
-				cdromFileID = "cdrom"
-			}
-
-			cdromMedia := "cdrom"
-
-			updateBody.AddCustomStorageDevice(cdromInterface, vms.CustomStorageDevice{
-				FileVolume: cdromFileID,
-				Media:      &cdromMedia,
-			})
-		}
+		del = append(del, updateCDROMs(updateBody, before, after)...)
 	}
 
 	// Prepare the new CPU configuration.
@@ -6758,6 +6639,11 @@ func vmUpdate(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnosti
 				initializationInterface = "ide2"
 			} else if initializationInterface == "" {
 				initializationInterface = existingInterface
+			}
+
+			files, _ := cdromFiles(d.Get(mkCDROM).([]any))
+			if _, ok := files[initializationInterface]; ok {
+				return diag.Errorf("CD-ROM interface %q collides with initialization", initializationInterface)
 			}
 
 			mustChangeInterface := existingInterface != "" && initializationInterface != existingInterface
@@ -7113,6 +6999,12 @@ func vmUpdate(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnosti
 		e = vmAPI.UpdateVM(ctx, updateBody)
 		if e != nil {
 			return diag.FromErr(e)
+		}
+	}
+
+	if d.HasChange(mkCDROM) {
+		if err := reconcileCDROMBootOrder(ctx, vmAPI, d); err != nil {
+			return diag.FromErr(err)
 		}
 	}
 
