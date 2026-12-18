@@ -17,6 +17,7 @@ import (
 	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -144,6 +145,61 @@ func TestAccResourceClonedVM(t *testing.T) {
 						checkNetworkSlot(te, "proxmox_cloned_vm.keep_inherited", "net1", true),
 						checkNetworkSlot(te, "proxmox_cloned_vm.delete_inherited", "net1", false),
 					),
+				},
+			},
+		})
+	})
+
+	t.Run("NetworkTrunks", func(t *testing.T) {
+		te := test.InitEnvironment(t)
+		te.AddTemplateVars(map[string]any{"ImageFileID": imageFileID})
+
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: te.AccProviders,
+			Steps: []resource.TestStep{
+				{
+					Config: te.RenderConfig(templateWithOneNet + `
+					resource "proxmox_cloned_vm" "trunks" {
+						node_name = "{{.NodeName}}"
+						name      = "fwk-cloned-trunks"
+						started   = false
+
+						clone = {
+							source_vm_id = proxmox_virtual_environment_vm.template_vm.vm_id
+						}
+
+						network = {
+							net0 = {
+								bridge = "vmbr0"
+								model  = "virtio"
+								trunks = [100, 20]
+							}
+						}
+					}
+					`),
+					Check: checkNetworkTrunks(te, "proxmox_cloned_vm.trunks", "net0", "20", "100"),
+				},
+				{
+					Config: te.RenderConfig(templateWithOneNet + `
+					resource "proxmox_cloned_vm" "trunks" {
+						node_name = "{{.NodeName}}"
+						name      = "fwk-cloned-trunks"
+						started   = false
+
+						clone = {
+							source_vm_id = proxmox_virtual_environment_vm.template_vm.vm_id
+						}
+
+						network = {
+							net0 = {
+								bridge = "vmbr0"
+								model  = "virtio"
+								trunks = [10, "100-200", "20-30"]
+							}
+						}
+					}
+					`),
+					Check: checkNetworkTrunks(te, "proxmox_cloned_vm.trunks", "net0", "10", "20-30", "100-200"),
 				},
 			},
 		})
@@ -993,6 +1049,36 @@ func checkNetworkSlot(te *test.Environment, resourceName, slot string, expected 
 	}
 }
 
+func checkNetworkTrunks(te *test.Environment, resourceName, slot string, expected ...string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		rs, ok := s.RootModule().Resources[resourceName]
+		if !ok {
+			return fmt.Errorf("resource %s not found", resourceName)
+		}
+
+		vmid, err := strconv.Atoi(rs.Primary.Attributes["id"])
+		if err != nil {
+			return err
+		}
+
+		config, err := te.NodeClient().VM(vmid).GetVM(context.Background())
+		if err != nil {
+			return err
+		}
+
+		device := config.NetworkDevices[slot]
+		if device == nil {
+			return fmt.Errorf("expected slot %s to exist for %s", slot, resourceName)
+		}
+
+		if !slices.Equal(device.Trunks, expected) {
+			return fmt.Errorf("expected trunks %v on %s of %s, got %v", expected, slot, resourceName, device.Trunks)
+		}
+
+		return nil
+	}
+}
+
 func checkDiskOptions(
 	te *test.Environment,
 	resourceName, slot string,
@@ -1235,6 +1321,54 @@ func TestAccResourceClonedVMDiskValidation(t *testing.T) {
 							}
 						}
 					}`, tt.disk)),
+					ExpectError:        tt.expectError,
+					PlanOnly:           true,
+					ExpectNonEmptyPlan: tt.expectError == nil,
+				}},
+			})
+		})
+	}
+}
+
+func TestAccResourceClonedVMTrunksValidation(t *testing.T) {
+	t.Parallel()
+
+	te := test.InitEnvironment(t)
+
+	tests := []struct {
+		name        string
+		trunks      string
+		expectError *regexp.Regexp
+	}{
+		{"numbers", `[10, 20]`, nil},
+		{"numbers and ranges", `[10, "20-30"]`, nil},
+		{"VLAN ID out of range", `[4095]`, regexp.MustCompile(`must\s+be\s+a\s+VLAN\s+ID\s+or\s+a\s+range`)},
+		{"reversed range", `["30-20"]`, regexp.MustCompile(`must\s+be\s+a\s+VLAN\s+ID\s+or\s+a\s+range`)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			resource.Test(t, resource.TestCase{
+				ProtoV6ProviderFactories: te.AccProviders,
+				Steps: []resource.TestStep{{
+					Config: te.RenderConfig(fmt.Sprintf(`
+					resource "proxmox_cloned_vm" "validation" {
+						node_name = "{{.NodeName}}"
+						name      = "fwk-cloned-validation"
+						started   = false
+
+						clone = {
+							source_vm_id = 100
+						}
+
+						network = {
+							net0 = {
+								trunks = %s
+							}
+						}
+					}`, tt.trunks)),
 					ExpectError:        tt.expectError,
 					PlanOnly:           true,
 					ExpectNonEmptyPlan: tt.expectError == nil,

@@ -670,15 +670,13 @@ func applyNetwork(ctx context.Context, nets map[string]NetworkModel, body *vms.U
 		}
 
 		if !cfg.Trunks.IsUnknown() && !cfg.Trunks.IsNull() {
-			var trunks []int64
+			var trunks []string
 			d := cfg.Trunks.ElementsAs(ctx, &trunks, false)
 			diags.Append(d...)
 
 			if !d.HasError() {
-				dev.Trunks = make([]int, len(trunks))
-				for i, v := range trunks {
-					dev.Trunks[i] = int(v)
-				}
+				sortTrunks(trunks)
+				dev.Trunks = trunks
 			}
 		}
 
@@ -936,10 +934,10 @@ func readNetworkSlot(config *vms.GetResponseData, slot string, current NetworkMo
 	if !nm.Trunks.IsUnknown() && !nm.Trunks.IsNull() && len(dev.Trunks) > 0 {
 		vals := make([]attr.Value, len(dev.Trunks))
 		for i, v := range dev.Trunks {
-			vals[i] = types.Int64Value(int64(v))
+			vals[i] = types.StringValue(v)
 		}
 
-		nm.Trunks = types.SetValueMust(types.Int64Type, vals)
+		nm.Trunks = types.SetValueMust(types.StringType, vals)
 	}
 
 	return nm

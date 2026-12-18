@@ -292,12 +292,12 @@ func networkAttribute() schema.Attribute {
 					},
 				},
 				"trunks": schema.SetAttribute{
-					Description: "Trunk VLAN IDs.",
+					Description: "Trunk VLAN IDs or ranges of VLAN IDs (e.g., `10`, `20-30`).",
 					Optional:    true,
-					ElementType: types.Int64Type,
+					ElementType: types.StringType,
 					Validators: []validator.Set{
-						setvalidator.ValueInt64sAre(
-							int64validator.Between(1, 4094),
+						setvalidator.ValueStringsAre(
+							validators.NewParseValidator(parseTrunk, "must be a VLAN ID or a range of VLAN IDs between 1 and 4094"),
 						),
 					},
 				},

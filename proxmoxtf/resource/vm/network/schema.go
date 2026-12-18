@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"fmt"
+	"regexp"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/customdiff"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
@@ -148,6 +149,10 @@ func Schema() map[string]*schema.Schema {
 						Type:        schema.TypeString,
 						Optional:    true,
 						Description: "List of VLAN trunks for the network interface",
+						ValidateDiagFunc: validation.ToDiagFunc(validation.StringMatch(
+							regexp.MustCompile(`^(?:\d+(?:-\d+)?(?:;\d+(?:-\d+)?)*)?$`),
+							"must contain VLAN IDs or VLAN ID ranges separated by ';'",
+						)),
 					},
 					mkNetworkDeviceMTU: {
 						Type:        schema.TypeInt,

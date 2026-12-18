@@ -9,7 +9,6 @@ package network
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -71,20 +70,7 @@ func GetNetworkDeviceObjects(d *schema.ResourceData) (vms.CustomNetworkDevices, 
 		}
 
 		if trunks != "" {
-			splitTrunks := strings.Split(trunks, ";")
-
-			var trunksAsInt []int
-
-			for _, numStr := range splitTrunks {
-				num, err := strconv.Atoi(numStr)
-				if err != nil {
-					return nil, fmt.Errorf("error parsing trunks: %w", err)
-				}
-
-				trunksAsInt = append(trunksAsInt, num)
-			}
-
-			device.Trunks = trunksAsInt
+			device.Trunks = strings.Split(trunks, ";")
 		}
 
 		if mtu != 0 {
@@ -160,13 +146,7 @@ func ReadNetworkDeviceObjects(d *schema.ResourceData, vmConfig *vms.GetResponseD
 				mkNetworkDeviceRateLimit:    valueOrDefault(netDevice.RateLimit, 0),
 				mkNetworkDeviceVLANID:       valueOrDefault(netDevice.Tag, 0),
 				mkNetworkDeviceMTU:          valueOrDefault(netDevice.MTU, 0),
-				mkNetworkDeviceTrunks: func(trunks []int) string {
-					if trunks == nil {
-						return ""
-					}
-
-					return strings.Trim(strings.Join(strings.Fields(fmt.Sprint(trunks)), ";"), "[]")
-				}(netDevice.Trunks),
+				mkNetworkDeviceTrunks:       strings.Join(netDevice.Trunks, ";"),
 			})
 			macAddresses = append(macAddresses, valueOrDefault(netDevice.MACAddress, ""))
 		}
