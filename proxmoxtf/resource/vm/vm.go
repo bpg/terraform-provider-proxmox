@@ -2386,6 +2386,8 @@ func vmCreateClone(ctx context.Context, d *schema.ResourceData, m any) diag.Diag
 		if err != nil {
 			return diag.FromErr(err)
 		}
+	} else if checkErr := client.Cluster().CheckVMIDAvailable(ctx, vmID); checkErr != nil {
+		return diag.FromErr(checkErr)
 	}
 
 	fullCopy := types.CustomBool(cloneFull)
@@ -3263,6 +3265,8 @@ func vmCreateCustom(ctx context.Context, d *schema.ResourceData, m any) diag.Dia
 		if e != nil {
 			return diag.FromErr(e)
 		}
+	} else if checkErr := client.Cluster().CheckVMIDAvailable(ctx, vmID); checkErr != nil {
+		return diag.FromErr(checkErr)
 	}
 
 	diskDeviceObjects, err := disk.GetDiskDeviceObjects(d, resource, nil)

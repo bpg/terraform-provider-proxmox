@@ -38,6 +38,22 @@ func (c *Client) GetNextID(ctx context.Context, vmID *int) (*int, error) {
 	return (*int)(resBody.Data), nil
 }
 
+// CheckVMIDAvailable prevents submitting a second create against an
+// occupied ID, including a guest left behind by an interrupted apply.
+// This check is not a reservation. PVE still arbitrates concurrent writes.
+func (c *Client) CheckVMIDAvailable(ctx context.Context, id int) error {
+	free, err := c.GetNextID(ctx, &id)
+	if err != nil {
+		return fmt.Errorf("cannot confirm VM ID %d is free. Verify any previous operation before retrying: %w", id, err)
+	}
+
+	if *free != id {
+		return fmt.Errorf("cluster did not confirm VM ID %d is free", id)
+	}
+
+	return nil
+}
+
 // GetClusterResources retrieves current resources for cluster.
 func (c *Client) GetClusterResources(ctx context.Context, resourceType string) ([]*ResourcesListResponseData, error) {
 	reqBody := &ResourcesListRequestBody{

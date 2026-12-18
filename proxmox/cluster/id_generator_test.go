@@ -114,3 +114,10 @@ func TestIDGeneratorSequentialSkipsTakenIDsWithoutReuse(t *testing.T) {
 
 	require.Equal(t, []int{127, 130, 131, 132}, got)
 }
+
+func TestCheckVMIDAvailable(t *testing.T) {
+	t.Parallel()
+	c := fakeNextIDCluster(t, map[int]bool{100: true})
+	require.NoError(t, c.CheckVMIDAvailable(t.Context(), 101))
+	require.ErrorContains(t, c.CheckVMIDAvailable(t.Context(), 100), "cannot confirm VM ID 100 is free")
+}
