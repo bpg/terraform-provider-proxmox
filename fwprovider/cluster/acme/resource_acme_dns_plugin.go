@@ -78,15 +78,17 @@ func (r *acmePluginResource) Schema(
 				Description: "DNS plugin data (write-only).",
 				MarkdownDescription: "DNS plugin data, supplied as a [write-only argument](https://developer.hashicorp.com/terraform/language/resources/ephemeral/write-only) " +
 					"so credentials are never stored in Terraform state. Requires Terraform 1.11+. Mutually exclusive with `data`. " +
-					"Pair with `data_wo_version` to push rotated values.",
+					"A rotation or removal is only detected when `data_wo_version` is set.",
 				Optional:    true,
 				WriteOnly:   true,
+				Sensitive:   true,
 				ElementType: types.StringType,
 			},
 			"data_wo_version": schema.Int64Attribute{
 				Description: "Version counter for data_wo.",
 				MarkdownDescription: "Version counter for `data_wo`. Because write-only values are not stored in state, Terraform cannot " +
-					"detect when `data_wo` changes; increment this value to signal a rotation and force the new `data_wo` to be sent.",
+					"detect when `data_wo` changes. Increment this value to signal a rotation and force the new `data_wo` to be sent. " +
+					"Removing both arguments signals that the DNS plugin data should be deleted.",
 				Optional: true,
 				Validators: []validator.Int64{
 					int64validator.AlsoRequires(path.MatchRoot("data_wo")),
@@ -146,7 +148,7 @@ func (r *acmePluginResource) Configure(
 	r.client = cfg.Client.Cluster().ACME().Plugins()
 }
 
-// ConfigValidators enforces mutual exclusion between data and its write-only sibling.
+// ConfigValidators enforces the write-only data configuration requirements.
 func (r *acmePluginResource) ConfigValidators(_ context.Context) []resource.ConfigValidator {
 	return []resource.ConfigValidator{
 		resourcevalidator.Conflicting(
