@@ -75,6 +75,11 @@ func TestClientDoRequest(t *testing.T) {
 			},
 		},
 		{
+			name:    "not exists - 500 status with missing replication job",
+			status:  "500 no such replication job '102-0'",
+			wantErr: ErrResourceDoesNotExist,
+		},
+		{
 			name:    "not exists - 500 status with rbd ENOENT",
 			status:  "500 rbd error: rbd: error opening image vm-97854-disk-0: (2) No such file or directory",
 			wantErr: ErrResourceDoesNotExist,
