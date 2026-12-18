@@ -180,6 +180,13 @@ output "ubuntu_vm_public_key" {
       Must be one of `ideN`, `sataN`, `scsiN`, where N is the index of the interface.
       Note that the `q35` machine type only supports `ide0` and `ide2` of the IDE interfaces.
 - `clone` - (Optional) The cloning configuration.
+    - `adopt_on_matching_description` - (Optional) Recover an unlocked clone left
+      outside Terraform state when its VM ID, unique `description`, and expected
+      node match (defaults to `false`). Requires an explicit target `vm_id`
+      different from the source VM ID and a non-empty description unique to
+      this resource. Only enable this when the description identifies the VM
+      you intend to manage. A VM recovered this way is kept if a later create
+      step fails, allowing the next apply to retry recovery.
     - `datastore_id` - (Optional) The identifier for the target datastore.
     - `node_name` - (Optional) The name of the source node (leave blank, if
         equal to the `node_name` argument).
