@@ -34,6 +34,7 @@ func TestProviderSchema(t *testing.T) {
 	test.AssertOptionalArguments(t, s, []string{
 		mkProviderEndpoint,
 		mkProviderAPIHeaders,
+		mkProviderCAFile,
 		mkProviderInsecure,
 		mkProviderMinTLS,
 		mkProviderAuthTicket,
@@ -46,6 +47,7 @@ func TestProviderSchema(t *testing.T) {
 	test.AssertValueTypes(t, s, map[string]schema.ValueType{
 		mkProviderEndpoint:            schema.TypeString,
 		mkProviderAPIHeaders:          schema.TypeMap,
+		mkProviderCAFile:              schema.TypeString,
 		mkProviderInsecure:            schema.TypeBool,
 		mkProviderMinTLS:              schema.TypeString,
 		mkProviderAuthTicket:          schema.TypeString,

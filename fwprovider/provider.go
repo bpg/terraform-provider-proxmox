@@ -91,6 +91,7 @@ type proxmoxProvider struct {
 type proxmoxProviderModel struct {
 	Endpoint            types.String `tfsdk:"endpoint"`
 	APIHeaders          types.Map    `tfsdk:"api_headers"`
+	CAFile              types.String `tfsdk:"ca_file"`
 	Insecure            types.Bool   `tfsdk:"insecure"`
 	MinTLS              types.String `tfsdk:"min_tls"`
 	AuthTicket          types.String `tfsdk:"auth_ticket"`
@@ -167,6 +168,11 @@ func (p *proxmoxProvider) Schema(_ context.Context, _ provider.SchemaRequest, re
 				Validators: []validator.String{
 					stringvalidator.LengthAtLeast(1),
 				},
+			},
+			"ca_file": schema.StringAttribute{
+				Description: "Path to a PEM file of trusted certificates for this API connection. Replaces system roots.",
+				Optional:    true,
+				Validators:  []validator.String{stringvalidator.LengthAtLeast(1)},
 			},
 			"insecure": schema.BoolAttribute{
 				Description: "Whether to skip the TLS verification step.",
@@ -388,6 +394,7 @@ func (p *proxmoxProvider) Configure(
 
 	// Check environment variables
 	endpoint := utils.GetAnyStringEnv("PROXMOX_VE_ENDPOINT")
+	caFile := utils.GetAnyStringEnv("PROXMOX_VE_CA_FILE")
 	insecure := utils.GetAnyBoolEnv("PROXMOX_VE_INSECURE")
 	minTLS := utils.GetAnyStringEnv("PROXMOX_VE_MIN_TLS")
 	authTicket := utils.GetAnyStringEnv("PROXMOX_VE_AUTH_TICKET")
@@ -402,6 +409,17 @@ func (p *proxmoxProvider) Configure(
 
 	if !cfg.Endpoint.IsNull() {
 		endpoint = cfg.Endpoint.ValueString()
+	}
+
+	if cfg.CAFile.IsUnknown() {
+		resp.Diagnostics.AddAttributeError(path.Root("ca_file"), "Unknown API Certificate File",
+			"The path to the API trust bundle must be known before connecting.")
+
+		return
+	}
+
+	if !cfg.CAFile.IsNull() {
+		caFile = cfg.CAFile.ValueString()
 	}
 
 	if !cfg.Insecure.IsNull() {
@@ -472,11 +490,12 @@ func (p *proxmoxProvider) Configure(
 		)
 	}
 
-	conn, err := api.NewConnection(
+	conn, err := api.NewConnectionWithCA(
 		endpoint,
 		insecure,
 		minTLS,
 		apiHeaders,
+		caFile,
 	)
 	if err != nil {
 		resp.Diagnostics.AddError(
