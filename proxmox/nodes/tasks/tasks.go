@@ -163,8 +163,8 @@ func doTask(
 
 	switch {
 	case err == nil && result.Err() != nil:
-		// WithAlreadyDoneTaskCheck matched the retry's task failure
-		return TaskOK()
+		// WithAlreadyDoneTaskCheck matched the retry's task failure.
+		return TaskResult{upid: result.upid}
 	case err != nil && result.Err() == nil:
 		return TaskFailed(err)
 	}
@@ -175,6 +175,13 @@ func doTask(
 // WaitForTask waits for a specific task to complete and returns a TaskResult
 // that carries the outcome (error and/or warnings extracted from the task log).
 func (c *Client) WaitForTask(ctx context.Context, upid string, opts ...TaskWaitOption) TaskResult {
+	result := c.waitForTask(ctx, upid, opts...)
+	result.upid = upid
+
+	return result
+}
+
+func (c *Client) waitForTask(ctx context.Context, upid string, opts ...TaskWaitOption) TaskResult {
 	errStillRunning := errors.New("still running")
 
 	options := &taskWaitOptions{}

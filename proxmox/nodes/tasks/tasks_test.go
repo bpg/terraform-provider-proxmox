@@ -7,6 +7,7 @@
 package tasks
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -77,6 +78,7 @@ func TestWaitForTask_FailedTaskIncludesLog(t *testing.T) {
 	client := newTestClient(t, server.URL)
 
 	result := client.WaitForTask(t.Context(), testUPID)
+	assert.Equal(t, testUPID, result.UPID())
 	require.Error(t, result.Err(), "WaitForTask should return error for non-OK exit code")
 
 	assert.Contains(t, result.Err().Error(), "command failed")
@@ -111,6 +113,7 @@ func TestWaitForTask_FailedTaskWithLogFetchError(t *testing.T) {
 	client := newTestClient(t, server.URL)
 
 	result := client.WaitForTask(t.Context(), testUPID)
+	assert.Equal(t, testUPID, result.UPID())
 	require.Error(t, result.Err())
 
 	// Should still have the basic error info even if log fetch failed.
@@ -152,6 +155,7 @@ func TestWaitForTask_WarningsAreNonFatalByDefault(t *testing.T) {
 	client := newTestClient(t, server.URL)
 
 	result := client.WaitForTask(t.Context(), testUPID)
+	assert.Equal(t, testUPID, result.UPID())
 	require.NoError(t, result.Err(), "WaitForTask should succeed — warnings are non-fatal by default")
 
 	assert.True(t, result.HasWarnings(), "result should carry warning lines")
@@ -241,6 +245,7 @@ func TestWaitForTask_FailedTaskWithWarningsDoesNotDuplicateWarnLines(t *testing.
 	client := newTestClient(t, server.URL)
 
 	result := client.WaitForTask(t.Context(), testUPID)
+	assert.Equal(t, testUPID, result.UPID())
 	require.Error(t, result.Err())
 
 	// The error message should contain the non-warning log lines.
@@ -255,4 +260,17 @@ func TestWaitForTask_FailedTaskWithWarningsDoesNotDuplicateWarnLines(t *testing.
 	assert.True(t, result.HasWarnings(), "result should carry warning lines from the task log")
 	require.Len(t, result.Warnings(), 1)
 	assert.Contains(t, result.Warnings()[0], "disk is nearly full")
+}
+
+func TestWaitForTaskCanceledRetainsID(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	result := newTestClient(t, "https://unused.invalid:8006").WaitForTask(ctx, testUPID)
+	require.ErrorIs(t, result.Err(), context.Canceled)
+	assert.Equal(t, testUPID, result.UPID())
+	assert.Empty(t, TaskOK().UPID())
+	assert.Empty(t, TaskFailed(context.Canceled).UPID())
 }

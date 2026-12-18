@@ -92,7 +92,7 @@ func (c *Client) CreateVM(ctx context.Context, d *CreateRequestBody) tasks.TaskR
 		func() (*string, error) { return c.CreateVMAsync(ctx, d) },
 	)
 	if retry.IsNoWorkerUPID(res.Err()) {
-		return tasks.TaskFailed(fmt.Errorf(
+		return res.WithError(fmt.Errorf(
 			"%w\nPVE left VM %d with a locked, empty config; to remove it, run as root on the node: qm unlock %d && qm destroy %d",
 			res.Err(), d.VMID, d.VMID, d.VMID,
 		))
@@ -361,7 +361,7 @@ func (c *Client) RebootVMAndWaitForRunning(ctx context.Context, rebootTimeoutSec
 	}
 
 	if err := c.WaitForVMStatus(ctx, "running"); err != nil {
-		return tasks.TaskFailedWithWarnings(err, result.Warnings())
+		return result.WithError(err)
 	}
 
 	return result
@@ -556,6 +556,12 @@ type updateAsyncRequestBody struct {
 
 // UpdateVM updates a virtual machine and waits for the update to finish.
 func (c *Client) UpdateVM(ctx context.Context, d *UpdateRequestBody) error {
+	return c.UpdateVMWithResult(ctx, d).Err()
+}
+
+// UpdateVMWithResult also returns the worker ID and warnings, if PVE
+// supplied them. Fast updates can complete inside the dispatch request.
+func (c *Client) UpdateVMWithResult(ctx context.Context, d *UpdateRequestBody) tasks.TaskResult {
 	// PVE drops the synchronous PUT after 30 seconds while the update carries on. A worker that failed to start
 	// ("got no worker upid") is never run by PVE, so the request can be sent again.
 	op := retry.NewTaskOperation("VM config update",
@@ -566,7 +572,7 @@ func (c *Client) UpdateVM(ctx context.Context, d *UpdateRequestBody) error {
 
 	return c.Tasks().DoTask(ctx, op,
 		func() (*string, error) { return c.UpdateVMAsync(ctx, d) },
-	).Err()
+	)
 }
 
 // UpdateVMAsync updates a virtual machine asynchronously. It returns no task ID when the update has already finished.

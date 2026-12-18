@@ -12,6 +12,7 @@ package tasks
 //
 // The zero value is a valid successful result with no warnings.
 type TaskResult struct {
+	upid     string
 	warnings []string
 	err      error
 }
@@ -35,6 +36,20 @@ func TaskOKWithWarnings(warnings []string) TaskResult {
 // TaskFailedWithWarnings returns a result with both an error and warning lines.
 func TaskFailedWithWarnings(err error, warnings []string) TaskResult {
 	return TaskResult{err: err, warnings: warnings}
+}
+
+// UPID returns the exact identifier supplied for the final wait, including
+// when the wait failed. An empty string means there was no identifier for
+// this attempt. It does not imply that the request had no effect.
+func (r TaskResult) UPID() string {
+	return r.upid
+}
+
+// WithError returns a copy with a new error, retaining the task identity
+// and any warnings across follow-up checks.
+func (r TaskResult) WithError(err error) TaskResult {
+	r.err = err
+	return r
 }
 
 // Err returns the error if the task failed, or nil on success.
