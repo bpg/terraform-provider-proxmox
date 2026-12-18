@@ -102,3 +102,18 @@ func TestClientFollowsNonEndpointRedirectToHTTP(t *testing.T) {
 	require.NoError(t, res.Body.Close())
 	require.Equal(t, http.StatusOK, res.StatusCode)
 }
+
+func TestClientDoesNotReplayWritesOnRedirect(t *testing.T) {
+	t.Parallel()
+	var n atomic.Int32
+	endpoint := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if n.Add(1) == 1 {
+			http.Redirect(w, r, "/repeated", http.StatusTemporaryRedirect)
+		}
+	}))
+	t.Cleanup(endpoint.Close)
+	c := newRedirectTestClient(t, endpoint.URL)
+	err := c.DoRequest(t.Context(), http.MethodPost, "nodes/node/qemu", nil, nil)
+	require.ErrorContains(t, err, "307")
+	require.EqualValues(t, 1, n.Load())
+}

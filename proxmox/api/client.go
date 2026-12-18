@@ -140,6 +140,11 @@ func rejectEndpointDowngrade(endpointHost string) func(*http.Request, []*http.Re
 		}
 
 		origin := via[0].URL
+		// Following a 307 or 308 can submit the same write twice.
+		if strings.EqualFold(origin.Host, endpointHost) && via[0].Method != http.MethodGet && via[0].Method != http.MethodHead {
+			return http.ErrUseLastResponse
+		}
+
 		if origin.Scheme == "https" && strings.EqualFold(origin.Host, endpointHost) && req.URL.Scheme != "https" {
 			return fmt.Errorf("refusing to follow a redirect from the API endpoint to non-HTTPS URL %s", req.URL.Redacted())
 		}
