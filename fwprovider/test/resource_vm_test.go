@@ -1849,7 +1849,9 @@ func TestAccResourceVMSparseNetworkDevices(t *testing.T) {
 	te := InitEnvironment(t)
 	const addr = "proxmox_virtual_environment_vm.sparse"
 
-	step := func(queues int) resource.TestStep {
+	var net1MAC string
+
+	step := func(enableNet0 bool, queues int) resource.TestStep {
 		return resource.TestStep{
 			Config: te.RenderConfig(fmt.Sprintf(`
 				resource "proxmox_virtual_environment_vm" "sparse" {
@@ -1860,7 +1862,8 @@ func TestAccResourceVMSparseNetworkDevices(t *testing.T) {
 					boot_order = ["net1"]
 
 					network_device {
-						enabled = false
+						enabled      = %t
+						disconnected = true
 					}
 
 					network_device {
@@ -1868,9 +1871,9 @@ func TestAccResourceVMSparseNetworkDevices(t *testing.T) {
 						disconnected = true
 						queues       = %d
 					}
-				}`, queues)),
+				}`, enableNet0, queues)),
 			Check: resource.ComposeTestCheckFunc(
-				resource.TestCheckResourceAttr(addr, "network_device.0.enabled", "false"),
+				resource.TestCheckResourceAttr(addr, "network_device.0.enabled", strconv.FormatBool(enableNet0)),
 				resource.TestCheckResourceAttr(addr, "network_device.1.queues", strconv.Itoa(queues)),
 				func(s *terraform.State) error {
 					rs, ok := s.RootModule().Resources[addr]
@@ -1888,9 +1891,19 @@ func TestAccResourceVMSparseNetworkDevices(t *testing.T) {
 						return fmt.Errorf("reading VM configuration: %w", err)
 					}
 
+					if present := cfg.NetworkDevices["net0"] != nil; present != enableNet0 {
+						return fmt.Errorf("net0 present on Proxmox: got %t, want %t", present, enableNet0)
+					}
+
 					net1 := cfg.NetworkDevices["net1"]
-					if cfg.NetworkDevices["net0"] != nil || net1 == nil {
-						return errors.New("expected net1 with no net0")
+					if net1 == nil || net1.MACAddress == nil || *net1.MACAddress == "" {
+						return errors.New("expected net1 with a MAC address on Proxmox")
+					}
+
+					if net1MAC == "" {
+						net1MAC = *net1.MACAddress
+					} else if *net1.MACAddress != net1MAC {
+						return fmt.Errorf("net1 MAC address changed from %s to %s", net1MAC, *net1.MACAddress)
 					}
 
 					if queues > 0 && (net1.Queues == nil || *net1.Queues != queues) {
@@ -1908,7 +1921,12 @@ func TestAccResourceVMSparseNetworkDevices(t *testing.T) {
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: te.AccProviders,
-		Steps:                    []resource.TestStep{step(0), step(2)},
+		Steps: []resource.TestStep{
+			step(false, 0),
+			step(false, 2),
+			step(true, 2),
+			step(false, 2),
+		},
 	})
 }
 

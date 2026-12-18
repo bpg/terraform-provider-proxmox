@@ -99,7 +99,8 @@ func Schema() map[string]*schema.Schema {
 						Optional:    true,
 						Default:     dvNetworkDeviceEnabled,
 						Deprecated: "The `enabled` attribute is deprecated and will be removed in a future release. " +
-							"Remove the `network_device` block from your configuration instead of setting `enabled = false`.",
+							"Omit `enabled` for active devices. " +
+							"Use `enabled = false` to leave a slot empty without renumbering later network devices.",
 					},
 					mkNetworkDeviceFirewall: {
 						Type:        schema.TypeBool,
