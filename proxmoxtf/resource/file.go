@@ -440,18 +440,6 @@ func fileCreate(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnos
 				},
 			}
 
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, sourceFilePath, nil)
-			if err != nil {
-				return diag.FromErr(err)
-			}
-
-			res, err := httpClient.Do(req) //nolint:bodyclose
-			if err != nil {
-				return diag.FromErr(err)
-			}
-
-			defer utils.CloseOrLogError(ctx)(res.Body)
-
 			tempDownloadedFile, err := os.CreateTemp(config.TempDir(), "download")
 			if err != nil {
 				return diag.FromErr(err)
@@ -468,7 +456,7 @@ func fileCreate(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnos
 				}
 			}(tempDownloadedFileName)
 
-			_, err = io.Copy(tempDownloadedFile, res.Body)
+			err = downloadURL(ctx, &httpClient, sourceFilePath, tempDownloadedFile)
 			diags = append(diags, diag.FromErr(err)...)
 			err = tempDownloadedFile.Close()
 			diags = append(diags, diag.FromErr(err)...)
@@ -1019,6 +1007,32 @@ func readFile(
 	fileTag = fmt.Sprintf("%x-%x", fileInfo.ModTime().UTC().Unix(), fileInfo.Size())
 
 	return fileModificationDate, fileSize, fileTag, nil
+}
+
+// downloadURL fetches the URL with a GET and writes the body to w. A non-2xx response is an error,
+// so the body of an error page is never taken for the file.
+func downloadURL(ctx context.Context, httpClient *http.Client, sourceFilePath string, w io.Writer) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, sourceFilePath, nil)
+	if err != nil {
+		return fmt.Errorf("failed to create a new request: %w", err)
+	}
+
+	res, err := httpClient.Do(req) //nolint:bodyclose
+	if err != nil {
+		return fmt.Errorf("failed to GET the URL: %w", err)
+	}
+
+	defer utils.CloseOrLogError(ctx)(res.Body)
+
+	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
+		return fmt.Errorf("failed to download %q: unexpected response status %s", sourceFilePath, res.Status)
+	}
+
+	if _, err = io.Copy(w, res.Body); err != nil {
+		return fmt.Errorf("failed to download %q: %w", sourceFilePath, err)
+	}
+
+	return nil
 }
 
 func readURL(

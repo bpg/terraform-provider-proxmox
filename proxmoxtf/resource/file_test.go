@@ -7,6 +7,10 @@
 package resource
 
 import (
+	"bytes"
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -258,6 +262,48 @@ func Test_fileGetSourceFileName(t *testing.T) {
 
 			if *got != tt.want {
 				t.Fatalf("expected %q, got %q", tt.want, *got)
+			}
+		})
+	}
+}
+
+func Test_downloadURL(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		status  int
+		body    string
+		wantErr bool
+	}{
+		{"ok", http.StatusOK, "content", false},
+		{"not found", http.StatusNotFound, "<html>404</html>", true},
+		{"unavailable", http.StatusServiceUnavailable, "<html>503</html>", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer srv.Close()
+
+			var buf bytes.Buffer
+
+			err := downloadURL(context.Background(), srv.Client(), srv.URL, &buf)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("downloadURL() error = %v, wantErr %v", err, tt.wantErr)
+			}
+
+			if !tt.wantErr && buf.String() != tt.body {
+				t.Fatalf("got %q, want %q", buf.String(), tt.body)
+			}
+
+			if tt.wantErr && buf.Len() != 0 {
+				t.Fatalf("error body was written: %q", buf.String())
 			}
 		})
 	}
