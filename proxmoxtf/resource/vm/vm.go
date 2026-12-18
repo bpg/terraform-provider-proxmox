@@ -4388,6 +4388,10 @@ func vmRead(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnostics
 		return diag.FromErr(err)
 	}
 
+	if err := checkManagedFirmware(vmConfig, d.Get(mkEFIDisk), d.Get(mkTPMState)); err != nil {
+		return diag.FromErr(err)
+	}
+
 	vmStatus, err := vmAPI.GetVMStatus(ctx)
 	if err != nil {
 		return diag.FromErr(err)
@@ -6272,17 +6276,30 @@ func vmUpdate(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnosti
 
 	power := &vmPowerTracker{}
 
-	e = vmUpdatePool(ctx, d, client.Pool(), vmID)
-	if e != nil {
-		return diag.FromErr(e)
-	}
-
 	if nodeNameChanged {
 		oldNodeNameValue, _ := d.GetChange(mkNodeName)
 		oldNodeName = oldNodeNameValue.(string)
 	}
 
 	vmAPI := client.Node(oldNodeName).VM(vmID)
+
+	// Retrieve the entire configuration as we need to process certain values.
+	vmConfig, e := vmAPI.GetVM(ctx)
+	if e != nil {
+		return diag.FromErr(e)
+	}
+
+	oldEFI, _ := d.GetChange(mkEFIDisk)
+
+	oldTPM, _ := d.GetChange(mkTPMState)
+	if err := checkManagedFirmware(vmConfig, oldEFI, oldTPM); err != nil {
+		return diag.FromErr(err)
+	}
+
+	e = vmUpdatePool(ctx, d, client.Pool(), vmID)
+	if e != nil {
+		return diag.FromErr(e)
+	}
 
 	preMigrationDeletePlan := vmPreMigrationDeletePlan{set: map[string]struct{}{}}
 
@@ -6304,6 +6321,11 @@ func vmUpdate(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnosti
 		}
 
 		vmAPI = client.Node(nodeName).VM(vmID)
+
+		vmConfig, e = vmAPI.GetVM(ctx)
+		if e != nil {
+			return diag.FromErr(e)
+		}
 	}
 
 	updateBody := &vms.UpdateRequestBody{}
@@ -6311,12 +6333,6 @@ func vmUpdate(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnosti
 	var del []string
 
 	resource := VM()
-
-	// Retrieve the entire configuration as we need to process certain values.
-	vmConfig, e := vmAPI.GetVM(ctx)
-	if e != nil {
-		return diag.FromErr(e)
-	}
 
 	// Prepare the new primitive configuration values.
 	if d.HasChange(mkACPI) {

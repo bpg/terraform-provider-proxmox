@@ -906,6 +906,13 @@ available there. The provider still defaults `bios` to `seabios`, so set
 `bios = "ovmf"` explicitly together with `cpu.architecture = "aarch64"`.
 `efi_disk.type` is ignored on `aarch64`.
 
+## Missing firmware devices
+
+If an EFI or TPM device previously recorded in state disappears from the
+VM configuration, refresh and update stop. Verify the VM and recover the
+original volume before continuing. The check compares device presence and
+cannot verify the contents of a volume.
+
 ## Pool Management
 
 The provider automatically detects VM pool membership using a two-step process:
