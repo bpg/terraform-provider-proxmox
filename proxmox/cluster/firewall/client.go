@@ -7,6 +7,7 @@
 package firewall
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/bpg/terraform-provider-proxmox/proxmox/firewall"
@@ -44,6 +45,11 @@ func (c *Client) SecurityGroup(group string) firewall.Rule {
 			},
 		},
 	}
+}
+
+// DoRequest classifies a missing group, so rule calls on it return api.ErrResourceDoesNotExist.
+func (c *groupClient) DoRequest(ctx context.Context, method, path string, requestBody, responseBody any) error {
+	return groupNotFound(c.Client.DoRequest(ctx, method, path, requestBody, responseBody))
 }
 
 func (c *groupClient) ExpandPath(_ string) string {

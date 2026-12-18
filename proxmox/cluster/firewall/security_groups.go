@@ -8,10 +8,12 @@ package firewall
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"sort"
+	"strings"
 
 	"github.com/bpg/terraform-provider-proxmox/proxmox/api"
 )
@@ -22,6 +24,16 @@ type SecurityGroup interface {
 	ListGroups(ctx context.Context) ([]*GroupListResponseData, error)
 	UpdateGroup(ctx context.Context, d *GroupUpdateRequestBody) error
 	DeleteGroup(ctx context.Context, group string) error
+}
+
+// groupNotFound adds api.ErrResourceDoesNotExist to PVE's "no such security group '<name>'" error, which the API client
+// doesn't classify.
+func groupNotFound(err error) error {
+	if err != nil && strings.Contains(err.Error(), "no such security group") {
+		return errors.Join(api.ErrResourceDoesNotExist, err)
+	}
+
+	return err
 }
 
 func (c *Client) securityGroupsPath() string {
@@ -84,7 +96,7 @@ func (c *Client) DeleteGroup(ctx context.Context, group string) error {
 		nil,
 	)
 	if err != nil {
-		return fmt.Errorf("error deleting security group '%s': %w", group, err)
+		return fmt.Errorf("error deleting security group '%s': %w", group, groupNotFound(err))
 	}
 
 	return nil
