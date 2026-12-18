@@ -8,13 +8,17 @@ package options
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/attribute"
 	customtypes "github.com/bpg/terraform-provider-proxmox/fwprovider/types"
+	"github.com/bpg/terraform-provider-proxmox/fwprovider/types/stringset"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/cluster"
 )
 
@@ -63,6 +67,26 @@ type clusterOptionsModel struct {
 	MigrationType                  types.String               `tfsdk:"migration_type"`
 	NextID                         *clusterOptionsNextIDModel `tfsdk:"next_id"`
 	Notify                         *clusterOptionsNotifyModel `tfsdk:"notify"`
+	RegisteredTags                 stringset.Value            `tfsdk:"registered_tags"`
+	TagStyle                       *tagStyleModel             `tfsdk:"tag_style"`
+	UserTagAccess                  *userTagAccessModel        `tfsdk:"user_tag_access"`
+}
+
+type tagStyleModel struct {
+	CaseSensitive types.Bool               `tfsdk:"case_sensitive"`
+	ColorMap      map[string]tagColorModel `tfsdk:"color_map"`
+	Ordering      types.String             `tfsdk:"ordering"`
+	Shape         types.String             `tfsdk:"shape"`
+}
+
+type tagColorModel struct {
+	Background types.String `tfsdk:"background"`
+	Text       types.String `tfsdk:"text"`
+}
+
+type userTagAccessModel struct {
+	UserAllow     types.String    `tfsdk:"user_allow"`
+	UserAllowList stringset.Value `tfsdk:"user_allow_list"`
 }
 
 type clusterOptionsNextIDModel struct {
@@ -277,6 +301,182 @@ func (m *clusterOptionsModel) bandwidthData() string {
 	return ""
 }
 
+// tagListData joins a set of tags into the semicolon-separated form used by the Proxmox VE API, sorted so that the
+// request does not depend on set iteration order. It returns an empty string for a null, unknown or empty set.
+// It reads the elements directly, rather than with stringset.Value.ValueList, so that the property-string builders
+// need no context or diagnostics.
+func tagListData(tags stringset.Value) string {
+	if !attribute.IsDefined(tags) {
+		return ""
+	}
+
+	values := make([]string, 0, len(tags.Elements()))
+
+	for _, e := range tags.Elements() {
+		if s, ok := e.(types.String); ok && attribute.IsDefined(s) {
+			values = append(values, s.ValueString())
+		}
+	}
+
+	slices.Sort(values)
+
+	return strings.Join(values, ";")
+}
+
+// tagListFromAPI converts a list of tags returned by the Proxmox VE API to a set, or null when there are none.
+func tagListFromAPI(tags *[]string) stringset.Value {
+	if tags == nil || len(*tags) == 0 {
+		return stringset.NullValue()
+	}
+
+	values := make([]attr.Value, 0, len(*tags))
+	for _, t := range *tags {
+		values = append(values, types.StringValue(t))
+	}
+
+	return stringset.Value{SetValue: types.SetValueMust(types.StringType, values)}
+}
+
+// registeredTagsData returns the "registered-tags" parameter string for the Proxmox VE API, or an empty string.
+func (m *clusterOptionsModel) registeredTagsData() string {
+	return tagListData(m.RegisteredTags)
+}
+
+// tagStyleData returns the "tag-style" parameter string for the Proxmox VE API, or an empty string if no tag style
+// settings are defined.
+func (m *clusterOptionsModel) tagStyleData() string {
+	if m.TagStyle == nil {
+		return ""
+	}
+
+	var params []string
+
+	if attribute.IsDefined(m.TagStyle.CaseSensitive) {
+		value := "0"
+		if m.TagStyle.CaseSensitive.ValueBool() {
+			value = "1"
+		}
+
+		params = append(params, "case-sensitive="+value)
+	}
+
+	if len(m.TagStyle.ColorMap) > 0 {
+		colors := make([]string, 0, len(m.TagStyle.ColorMap))
+
+		for _, tag := range slices.Sorted(maps.Keys(m.TagStyle.ColorMap)) {
+			color := m.TagStyle.ColorMap[tag]
+			entry := tag + ":" + color.Background.ValueString()
+
+			if attribute.IsDefined(color.Text) {
+				entry += ":" + color.Text.ValueString()
+			}
+
+			colors = append(colors, entry)
+		}
+
+		params = append(params, "color-map="+strings.Join(colors, ";"))
+	}
+
+	if attribute.IsDefined(m.TagStyle.Ordering) {
+		params = append(params, "ordering="+m.TagStyle.Ordering.ValueString())
+	}
+
+	if attribute.IsDefined(m.TagStyle.Shape) {
+		params = append(params, "shape="+m.TagStyle.Shape.ValueString())
+	}
+
+	return strings.Join(params, ",")
+}
+
+// userTagAccessData returns the "user-tag-access" parameter string for the Proxmox VE API, or an empty string if no
+// user tag access settings are defined.
+func (m *clusterOptionsModel) userTagAccessData() string {
+	if m.UserTagAccess == nil {
+		return ""
+	}
+
+	var params []string
+
+	if attribute.IsDefined(m.UserTagAccess.UserAllow) {
+		params = append(params, "user-allow="+m.UserTagAccess.UserAllow.ValueString())
+	}
+
+	if list := tagListData(m.UserTagAccess.UserAllowList); list != "" {
+		params = append(params, "user-allow-list="+list)
+	}
+
+	return strings.Join(params, ",")
+}
+
+// tagStyleFromAPI converts the "tag-style" option returned by the Proxmox VE API. When the API has no tag style,
+// an object with no attributes set in the prior model is kept rather than replaced with null: such an object sends
+// nothing to the API, so it cannot be read back, and replacing it would make the state disagree with the plan.
+func tagStyleFromAPI(opts *cluster.OptionsResponseData, prior *tagStyleModel) *tagStyleModel {
+	ts := opts.TagStyle
+	if ts == nil {
+		if prior != nil && !attribute.IsDefined(prior.CaseSensitive) && len(prior.ColorMap) == 0 &&
+			!attribute.IsDefined(prior.Ordering) && !attribute.IsDefined(prior.Shape) {
+			return prior
+		}
+
+		return nil
+	}
+
+	m := &tagStyleModel{
+		CaseSensitive: types.BoolPointerValue(ts.CaseSensitive.PointerBool()),
+		Ordering:      types.StringPointerValue(ts.Ordering),
+		Shape:         types.StringPointerValue(ts.Shape),
+	}
+
+	if ts.ColorMap != nil {
+		for entry := range strings.SplitSeq(*ts.ColorMap, ";") {
+			// Proxmox VE validates entries as <tag>:<background>[:<text>]; skip anything else rather than fail the read.
+			parts := strings.Split(entry, ":")
+			if len(parts) < 2 || len(parts) > 3 {
+				continue
+			}
+
+			color := tagColorModel{
+				Background: types.StringValue(parts[1]),
+				Text:       types.StringNull(),
+			}
+
+			if len(parts) == 3 {
+				color.Text = types.StringValue(parts[2])
+			}
+
+			if m.ColorMap == nil {
+				m.ColorMap = map[string]tagColorModel{}
+			}
+
+			m.ColorMap[parts[0]] = color
+		}
+	}
+
+	return m
+}
+
+// userTagAccessFromAPI converts the "user-tag-access" option returned by the Proxmox VE API. An empty prior object is
+// kept when the API has no value, for the same reason as in tagStyleFromAPI.
+func userTagAccessFromAPI(
+	opts *cluster.OptionsResponseData,
+	prior *userTagAccessModel,
+) *userTagAccessModel {
+	uta := opts.UserTagAccess
+	if uta == nil {
+		if prior != nil && !attribute.IsDefined(prior.UserAllow) && !attribute.IsDefined(prior.UserAllowList) {
+			return prior
+		}
+
+		return nil
+	}
+
+	return &userTagAccessModel{
+		UserAllow:     types.StringPointerValue(uta.UserAllow),
+		UserAllowList: tagListFromAPI(uta.UserAllowList),
+	}
+}
+
 // checkCompositeDelete adds an API field name to the delete list if the plan's serialized value
 // is empty but the state's was not. This is the string-based equivalent of attribute.CheckDelete
 // for composite fields where multiple model fields serialize into a single API parameter.
@@ -350,6 +550,18 @@ func (m *clusterOptionsModel) toAPI() *cluster.OptionsRequestData {
 	migrationData := m.migrationData()
 	if migrationData != "" {
 		body.Migration = &migrationData
+	}
+
+	if registeredTagsData := m.registeredTagsData(); registeredTagsData != "" {
+		body.RegisteredTags = &registeredTagsData
+	}
+
+	if tagStyleData := m.tagStyleData(); tagStyleData != "" {
+		body.TagStyle = &tagStyleData
+	}
+
+	if userTagAccessData := m.userTagAccessData(); userTagAccessData != "" {
+		body.UserTagAccess = &userTagAccessData
 	}
 
 	return body
@@ -462,6 +674,10 @@ func (m *clusterOptionsModel) fromAPI(opts *cluster.OptionsResponseData) error {
 		m.CrsHAAutoRebalanceThreshold = types.Int64Null()
 		m.CrsHARebalanceOnStart = types.BoolNull()
 	}
+
+	m.RegisteredTags = tagListFromAPI(opts.RegisteredTags)
+	m.TagStyle = tagStyleFromAPI(opts, m.TagStyle)
+	m.UserTagAccess = userTagAccessFromAPI(opts, m.UserTagAccess)
 
 	return nil
 }

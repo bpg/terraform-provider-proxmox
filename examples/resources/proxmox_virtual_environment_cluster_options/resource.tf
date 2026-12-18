@@ -19,4 +19,18 @@ resource "proxmox_virtual_environment_cluster_options" "options" {
     package_replication        = "always"
     package_replication_target = "default-matcher"
   }
+  registered_tags = ["prod", "backup-exempt"]
+  tag_style = {
+    shape          = "full"
+    ordering       = "config"
+    case_sensitive = false
+    color_map = {
+      prod = { background = "c62828", text = "ffffff" }
+      dev  = { background = "2e7d32" }
+    }
+  }
+  user_tag_access = {
+    user_allow      = "list"
+    user_allow_list = ["dev", "test"]
+  }
 }
