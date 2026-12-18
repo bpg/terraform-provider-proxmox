@@ -27,18 +27,18 @@ import (
 
 // CloneVM clones a virtual machine.
 // The returned TaskResult carries any warnings from the task log.
-func (c *Client) CloneVM(ctx context.Context, retries int, d *CloneRequestBody) tasks.TaskResult {
+func (c *Client) CloneVM(ctx context.Context, retries int, d *CloneRequestBody, opts ...retry.Option) tasks.TaskResult {
 	// just a guard in case someone sets retries to zero unknowingly
 	if retries <= 0 {
 		retries = 1
 	}
 
-	op := retry.NewTaskOperation("VM clone",
+	op := retry.NewTaskOperation("VM clone", append([]retry.Option{
 		retry.WithAttempts(uint(retries)),
-		retry.WithBaseDelay(10*time.Second),
+		retry.WithBaseDelay(10 * time.Second),
 		retry.WithRetryIf(retry.IsTransientAPIError),
 		retry.WithAlreadyDoneCheck(retry.ErrorContains("already exists")),
-	)
+	}, opts...)...)
 
 	return c.Tasks().DoTask(ctx, op,
 		func() (*string, error) { return c.CloneVMAsync(ctx, d) },

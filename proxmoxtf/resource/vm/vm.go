@@ -32,8 +32,10 @@ import (
 	"github.com/bpg/terraform-provider-proxmox/proxmox/api"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/cluster"
 	haresources "github.com/bpg/terraform-provider-proxmox/proxmox/cluster/ha/resources"
+	"github.com/bpg/terraform-provider-proxmox/proxmox/nodes/tasks"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/nodes/vms"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/pools"
+	"github.com/bpg/terraform-provider-proxmox/proxmox/retry"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/types"
 	"github.com/bpg/terraform-provider-proxmox/proxmoxtf"
 	sdkresource "github.com/bpg/terraform-provider-proxmox/proxmoxtf/resource"
@@ -196,6 +198,7 @@ const (
 	mkCloneNodeName          = "node_name"
 	mkCloneVMID              = "vm_id"
 	mkCloneFull              = "full"
+	mkCloneAdoptDescription  = "adopt_on_matching_description"
 	mkCPU                    = "cpu"
 	mkCPUArchitecture        = "architecture"
 	mkCPUCores               = "cores"
@@ -634,6 +637,12 @@ func VM() *schema.Resource {
 						Optional:    true,
 						ForceNew:    true,
 						Default:     dvCloneFull,
+					},
+					mkCloneAdoptDescription: {
+						Type:        schema.TypeBool,
+						Description: "Recover a previously cloned VM with the same VM ID and unique description when it is unlocked and on the expected node",
+						Optional:    true,
+						Default:     false,
 					},
 				},
 			},
@@ -2345,7 +2354,8 @@ func vmFinalizePowerState(
 	return nil
 }
 
-func vmCreateClone(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnostics {
+//nolint:nonamedreturns // Deferred clone recovery must preserve the VM on every error return.
+func vmCreateClone(ctx context.Context, d *schema.ResourceData, m any) (createDiags diag.Diagnostics) {
 	cloneTimeoutSec := d.Get(mkTimeoutClone).(int)
 
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(cloneTimeoutSec)*time.Second)
@@ -2365,6 +2375,7 @@ func vmCreateClone(ctx context.Context, d *schema.ResourceData, m any) diag.Diag
 	cloneNodeName := cloneBlock[mkCloneNodeName].(string)
 	cloneVMID := cloneBlock[mkCloneVMID].(int)
 	cloneFull := cloneBlock[mkCloneFull].(bool)
+	adoptOnMatchingDescription := cloneBlock[mkCloneAdoptDescription].(bool)
 
 	description := d.Get(mkDescription).(string)
 	name := d.Get(mkName).(string)
@@ -2373,6 +2384,11 @@ func vmCreateClone(ctx context.Context, d *schema.ResourceData, m any) diag.Diag
 	poolID := d.Get(mkPoolID).(string)
 	vmIDUntyped, hasVMID := d.GetOk(mkVMID)
 	vmID := vmIDUntyped.(int)
+
+	if adoptOnMatchingDescription && (!hasVMID || vmID < 100 || vmID == cloneVMID || strings.TrimSpace(description) == "") {
+		return diag.Errorf("clone.adopt_on_matching_description requires an explicit target vm_id different from the source VM ID " +
+			"and a non-empty, unique description")
+	}
 
 	if !hasVMID {
 		vmIDNew, err := config.GetIDGenerator().NextID(ctx)
@@ -2413,6 +2429,48 @@ func vmCreateClone(ctx context.Context, d *schema.ResourceData, m any) diag.Diag
 
 	var cloneDiags diag.Diagnostics
 
+	var adopted bool
+	defer func() {
+		if adopted && createDiags.HasError() {
+			// A failed create must not taint a VM that an earlier create left behind.
+			// Leave it outside state so the next create can recover it again.
+			d.SetId("")
+
+			createDiags = append(createDiags, diag.Diagnostic{
+				Severity: diag.Warning,
+				Summary:  "Recovered clone left in place",
+				Detail:   fmt.Sprintf("VM %d was recovered by matching its description. The VM is kept for a future retry.", vmID),
+			})
+		}
+	}()
+
+	cloneVM := func(sourceNode, destinationNode string) (diag.Diagnostics, string) {
+		var opts []retry.Option
+		if adoptOnMatchingDescription {
+			// Do not accept a collision implicitly after a failed dispatch. Every
+			// collision must pass the same explicit ownership check.
+			opts = append(opts, retry.WithAlreadyDoneCheck(nil), retry.WithRetryIf(func(err error) bool {
+				return !vmCloneTargetExists(err, vmID) && retry.IsTransientAPIError(err)
+			}))
+		}
+
+		result := client.Node(sourceNode).VM(cloneVMID).CloneVM(ctx, cloneRetries, cloneBody, opts...)
+		if adoptOnMatchingDescription && vmCloneTargetExists(result.Err(), vmID) {
+			if recoveredNode := vmMatchingCloneNode(ctx, client, vmID, description, destinationNode, nodeName); recoveredNode != "" {
+				adopted = true
+				diags := sdkresource.TaskResultDiags(tasks.TaskOKWithWarnings(result.Warnings()), "VM clone")
+				// Preserve task warnings while replacing the collision error with a recovery warning.
+				return append(diags, diag.Diagnostic{
+					Severity: diag.Warning,
+					Summary:  "Recovered existing clone",
+					Detail:   fmt.Sprintf("VM %d on node %s matches the unique clone description and has no lock.", vmID, recoveredNode),
+				}), recoveredNode
+			}
+		}
+
+		return sdkresource.TaskResultDiags(result, "VM clone"), destinationNode
+	}
+
 	if cloneNodeName != "" && cloneNodeName != nodeName {
 		// Check if any used datastores of the source VM are not shared
 		vmConfig, err := client.Node(cloneNodeName).VM(cloneVMID).GetVM(ctx)
@@ -2442,9 +2500,7 @@ func vmCreateClone(ctx context.Context, d *schema.ResourceData, m any) diag.Diag
 			//  on a different node is currently not supported by proxmox.
 			cloneBody.TargetNodeName = &nodeName
 
-			cloneResult := client.Node(cloneNodeName).VM(cloneVMID).CloneVM(ctx, cloneRetries, cloneBody)
-
-			cloneDiags = sdkresource.TaskResultDiags(cloneResult, "VM clone")
+			cloneDiags, _ = cloneVM(cloneNodeName, nodeName)
 			if cloneDiags.HasError() {
 				return cloneDiags
 			}
@@ -2455,42 +2511,42 @@ func vmCreateClone(ctx context.Context, d *schema.ResourceData, m any) diag.Diag
 			//  https://forum.proxmox.com/threads/500-cant-clone-to-non-shared-storage-local.49078/#post-229727
 
 			// Temporarily clone to local node
-			cloneResult := client.Node(cloneNodeName).VM(cloneVMID).CloneVM(ctx, cloneRetries, cloneBody)
+			var clonedOn string
 
-			cloneDiags = sdkresource.TaskResultDiags(cloneResult, "VM clone")
+			cloneDiags, clonedOn = cloneVM(cloneNodeName, cloneNodeName)
 			if cloneDiags.HasError() {
 				return cloneDiags
 			}
 
-			// Wait for the virtual machine to be created and its configuration lock to be released before migrating.
+			// A previous create may already have completed the migration.
+			if clonedOn != nodeName {
+				// Wait for the virtual machine to be created and its configuration lock to be released before migrating.
+				err = client.Node(cloneNodeName).VM(vmID).WaitForVMConfigUnlock(ctx, true)
+				if err != nil {
+					return diag.FromErr(err)
+				}
 
-			err = client.Node(cloneNodeName).VM(vmID).WaitForVMConfigUnlock(ctx, true)
-			if err != nil {
-				return diag.FromErr(err)
-			}
+				// Migrate to target node
+				withLocalDisks := types.CustomBool(true)
+				migrateBody := &vms.MigrateRequestBody{
+					TargetNode:     nodeName,
+					WithLocalDisks: &withLocalDisks,
+				}
 
-			// Migrate to target node
-			withLocalDisks := types.CustomBool(true)
-			migrateBody := &vms.MigrateRequestBody{
-				TargetNode:     nodeName,
-				WithLocalDisks: &withLocalDisks,
-			}
+				if cloneDatastoreID != "" {
+					migrateBody.TargetStorage = &cloneDatastoreID
+				}
 
-			if cloneDatastoreID != "" {
-				migrateBody.TargetStorage = &cloneDatastoreID
-			}
+				migrateResult := client.Node(cloneNodeName).VM(vmID).MigrateVM(ctx, migrateBody)
 
-			migrateResult := client.Node(cloneNodeName).VM(vmID).MigrateVM(ctx, migrateBody)
-
-			cloneDiags = append(cloneDiags, sdkresource.TaskResultDiags(migrateResult, "VM migrate")...)
-			if cloneDiags.HasError() {
-				return cloneDiags
+				cloneDiags = append(cloneDiags, sdkresource.TaskResultDiags(migrateResult, "VM migrate")...)
+				if cloneDiags.HasError() {
+					return cloneDiags
+				}
 			}
 		}
 	} else {
-		cloneResult := client.Node(nodeName).VM(cloneVMID).CloneVM(ctx, cloneRetries, cloneBody)
-
-		cloneDiags = sdkresource.TaskResultDiags(cloneResult, "VM clone")
+		cloneDiags, _ = cloneVM(nodeName, nodeName)
 		if cloneDiags.HasError() {
 			return cloneDiags
 		}
