@@ -501,7 +501,8 @@ The `enabled` attribute on the `network_device` block in `proxmox_virtual_enviro
 **Action required:**
 
 - If you use `enabled = true` (or rely on the default): remove the `enabled` line — the device is enabled by default.
-- If you use `enabled = false` to disable a device: remove the entire `network_device` block instead.
+- If you use `enabled = false` on the last `network_device` block: remove the entire block instead.
+- If you use `enabled = false` on a block that has other `network_device` blocks after it: keep it. Removing the block would move the later devices to a lower `netN` slot.
 
 ```terraform
 # Before

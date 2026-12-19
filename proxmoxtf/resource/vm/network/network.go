@@ -134,9 +134,6 @@ func ExistingNetworkDeviceIndices(vmConfig *vms.GetResponseData) map[string]stru
 func ReadNetworkDeviceObjects(d *schema.ResourceData, vmConfig *vms.GetResponseData) diag.Diagnostics {
 	var diags diag.Diagnostics
 
-	macAddresses := make([]any, 0)
-	networkDevices := make([]any, 0)
-
 	networkDeviceObjects := getNetworkDeviceObjects(vmConfig)
 
 	for len(networkDeviceObjects) > 0 && networkDeviceObjects[len(networkDeviceObjects)-1] == nil {
@@ -144,32 +141,35 @@ func ReadNetworkDeviceObjects(d *schema.ResourceData, vmConfig *vms.GetResponseD
 		networkDeviceObjects = networkDeviceObjects[:len(networkDeviceObjects)-1]
 	}
 
-	for _, netDevice := range networkDeviceObjects {
-		if netDevice == nil {
-			networkDevices = append(networkDevices, nil)
-			macAddresses = append(macAddresses, "")
-		} else {
-			networkDevices = append(networkDevices, map[string]any{
-				mkNetworkDeviceBridge:       valueOrDefault(netDevice.Bridge, ""),
-				mkNetworkDeviceEnabled:      netDevice.Enabled,
-				mkNetworkDeviceDisconnected: valueOrDefault(netDevice.LinkDown, false),
-				mkNetworkDeviceFirewall:     valueOrDefault(netDevice.Firewall, false),
-				mkNetworkDeviceMACAddress:   valueOrDefault(netDevice.MACAddress, ""),
-				mkNetworkDeviceModel:        netDevice.Model,
-				mkNetworkDeviceQueues:       valueOrDefault(netDevice.Queues, 0),
-				mkNetworkDeviceRateLimit:    valueOrDefault(netDevice.RateLimit, 0),
-				mkNetworkDeviceVLANID:       valueOrDefault(netDevice.Tag, 0),
-				mkNetworkDeviceMTU:          valueOrDefault(netDevice.MTU, 0),
-				mkNetworkDeviceTrunks: func(trunks []int) string {
-					if trunks == nil {
-						return ""
-					}
+	macAddresses := make([]any, len(networkDeviceObjects))
+	networkDevices := make([]any, len(networkDeviceObjects))
 
-					return strings.Trim(strings.Join(strings.Fields(fmt.Sprint(trunks)), ";"), "[]")
-				}(netDevice.Trunks),
-			})
-			macAddresses = append(macAddresses, valueOrDefault(netDevice.MACAddress, ""))
+	for i, netDevice := range networkDeviceObjects {
+		if netDevice == nil {
+			// Keep missing netN slots disabled so later NICs retain their indices.
+			netDevice = &vms.CustomNetworkDevice{Enabled: false, Model: dvNetworkDeviceModel}
 		}
+
+		networkDevices[i] = map[string]any{
+			mkNetworkDeviceBridge:       valueOrDefault(netDevice.Bridge, ""),
+			mkNetworkDeviceEnabled:      netDevice.Enabled,
+			mkNetworkDeviceDisconnected: valueOrDefault(netDevice.LinkDown, false),
+			mkNetworkDeviceFirewall:     valueOrDefault(netDevice.Firewall, false),
+			mkNetworkDeviceMACAddress:   valueOrDefault(netDevice.MACAddress, ""),
+			mkNetworkDeviceModel:        netDevice.Model,
+			mkNetworkDeviceQueues:       valueOrDefault(netDevice.Queues, 0),
+			mkNetworkDeviceRateLimit:    valueOrDefault(netDevice.RateLimit, 0),
+			mkNetworkDeviceVLANID:       valueOrDefault(netDevice.Tag, 0),
+			mkNetworkDeviceMTU:          valueOrDefault(netDevice.MTU, 0),
+			mkNetworkDeviceTrunks: func(trunks []int) string {
+				if trunks == nil {
+					return ""
+				}
+
+				return strings.Trim(strings.Join(strings.Fields(fmt.Sprint(trunks)), ";"), "[]")
+			}(netDevice.Trunks),
+		}
+		macAddresses[i] = valueOrDefault(netDevice.MACAddress, "")
 	}
 
 	err := d.Set(MkNetworkDevice, networkDevices)

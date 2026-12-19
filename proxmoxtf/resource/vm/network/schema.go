@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/customdiff"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
@@ -73,11 +74,12 @@ func Schema() map[string]*schema.Schema {
 			Elem:        &schema.Schema{Type: schema.TypeString},
 		},
 		MkNetworkDevice: {
-			Type:        schema.TypeList,
-			Description: "The network devices",
-			Optional:    true,
-			Computed:    true,
-			ConfigMode:  schema.SchemaConfigModeAttr,
+			Type:             schema.TypeList,
+			Description:      "The network devices",
+			Optional:         true,
+			Computed:         true,
+			ConfigMode:       schema.SchemaConfigModeAttr,
+			DiffSuppressFunc: suppressDisabledSlot,
 			Elem: &schema.Resource{
 				Schema: map[string]*schema.Schema{
 					mkNetworkDeviceBridge: {
@@ -97,7 +99,8 @@ func Schema() map[string]*schema.Schema {
 						Optional:    true,
 						Default:     dvNetworkDeviceEnabled,
 						Deprecated: "The `enabled` attribute is deprecated and will be removed in a future release. " +
-							"Remove the `network_device` block from your configuration instead of setting `enabled = false`.",
+							"Omit `enabled` for active devices. " +
+							"Use `enabled = false` to leave a slot empty without renumbering later network devices.",
 					},
 					mkNetworkDeviceFirewall: {
 						Type:        schema.TypeBool,
@@ -169,31 +172,45 @@ func Schema() map[string]*schema.Schema {
 	}
 }
 
+// Proxmox has no settings for an absent netN. A change to enabled must still be planned.
+func suppressDisabledSlot(key, _, _ string, d *schema.ResourceData) bool {
+	var i int
+	if _, err := fmt.Sscanf(key, MkNetworkDevice+".%d.", &i); err != nil || i < 0 {
+		return false
+	}
+
+	for _, source := range []cty.Value{d.GetRawState(), d.GetRawConfig()} {
+		if source.IsNull() || !source.IsKnown() {
+			return false
+		}
+
+		devices := source.GetAttr(MkNetworkDevice)
+		if devices.IsNull() || !devices.IsKnown() || i >= devices.LengthInt()-1 {
+			return false
+		}
+
+		slot := devices.Index(cty.NumberIntVal(int64(i)))
+		if slot.IsNull() || !slot.IsKnown() || !slot.GetAttr(mkNetworkDeviceEnabled).RawEquals(cty.False) {
+			return false
+		}
+	}
+
+	return true
+}
+
 // CustomizeDiff returns the custom diff functions for the network resource.
 func CustomizeDiff() []schema.CustomizeDiffFunc {
+	networkChanged := func(_ context.Context, d *schema.ResourceDiff, _ any) bool {
+		// HasChange on the entire list also sees suppressed placeholder values.
+		return d.HasChange("started") || d.HasChange(MkNetworkDevice+".#") ||
+			len(d.GetChangedKeysPrefix(MkNetworkDevice)) > 0
+	}
+
 	return []schema.CustomizeDiffFunc{
 		forceEmptyNetworkDeviceDiff,
-		customdiff.ComputedIf(
-			mkIPv4Addresses,
-			func(_ context.Context, d *schema.ResourceDiff, _ any) bool {
-				return d.HasChange("started") ||
-					d.HasChange(MkNetworkDevice)
-			},
-		),
-		customdiff.ComputedIf(
-			mkIPv6Addresses,
-			func(_ context.Context, d *schema.ResourceDiff, _ any) bool {
-				return d.HasChange("started") ||
-					d.HasChange(MkNetworkDevice)
-			},
-		),
-		customdiff.ComputedIf(
-			mkNetworkInterfaceNames,
-			func(_ context.Context, d *schema.ResourceDiff, _ any) bool {
-				return d.HasChange("started") ||
-					d.HasChange(MkNetworkDevice)
-			},
-		),
+		customdiff.ComputedIf(mkIPv4Addresses, networkChanged),
+		customdiff.ComputedIf(mkIPv6Addresses, networkChanged),
+		customdiff.ComputedIf(mkNetworkInterfaceNames, networkChanged),
 	}
 }
 
