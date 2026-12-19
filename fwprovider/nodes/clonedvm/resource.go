@@ -253,7 +253,15 @@ func (r *Resource) Read(ctx context.Context, req resource.ReadRequest, resp *res
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	vmAPI := r.client.Node(state.NodeName.ValueString()).VM(int(state.ID.ValueInt64()))
+	nodeName, err := r.currentNodeName(ctx, state.NodeName.ValueString(), state.ID.ValueInt64())
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to find the node of the VM", err.Error())
+		return
+	}
+
+	state.NodeName = types.StringValue(nodeName)
+
+	vmAPI := r.client.Node(nodeName).VM(int(state.ID.ValueInt64()))
 
 	exists := read(ctx, vmAPI, &state, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
@@ -266,6 +274,21 @@ func (r *Resource) Read(ctx context.Context, req resource.ReadRequest, resp *res
 	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+}
+
+// currentNodeName returns the node the VM runs on now, so a VM moved out of band (e.g. by HA) is still found. The
+// cluster resource list can lag behind a VM created moments ago, so a miss there falls back to the last known node.
+func (r *Resource) currentNodeName(ctx context.Context, lastNode string, vmID int64) (string, error) {
+	nodeName, err := r.client.Cluster().GetVMNodeName(ctx, int(vmID))
+	if err != nil {
+		if errors.Is(err, cluster.ErrVMDoesNotExist) {
+			return lastNode, nil
+		}
+
+		return "", fmt.Errorf("unable to find the node of VM %d: %w", vmID, err)
+	}
+
+	return *nodeName, nil
 }
 
 // Update applies managed config changes.
@@ -372,7 +395,13 @@ func (r *Resource) Delete(ctx context.Context, req resource.DeleteRequest, resp 
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	vmAPI := r.client.Node(state.NodeName.ValueString()).VM(int(state.ID.ValueInt64()))
+	nodeName, err := r.currentNodeName(ctx, state.NodeName.ValueString(), state.ID.ValueInt64())
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to find the node of the VM", err.Error())
+		return
+	}
+
+	vmAPI := r.client.Node(nodeName).VM(int(state.ID.ValueInt64()))
 
 	status, err := vmAPI.GetVMStatus(ctx)
 	if err != nil {
