@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.127.0](https://github.com/bpg/terraform-provider-proxmox/compare/v0.126.0...v0.127.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cluster:** manage datacenter tag settings in cluster options ([#3460](https://github.com/bpg/terraform-provider-proxmox/issues/3460))
+* **file:** replace the file when its `source_file` changes ([#3439](https://github.com/bpg/terraform-provider-proxmox/issues/3439))
+* **vm:** apply a disk path_in_datastore change to another volume ([#3441](https://github.com/bpg/terraform-provider-proxmox/issues/3441))
+
+### Features
+
+* **cluster:** manage datacenter tag settings in cluster options ([#3460](https://github.com/bpg/terraform-provider-proxmox/issues/3460)) ([3f1ae7a](https://github.com/bpg/terraform-provider-proxmox/commit/3f1ae7a58a61bb244af209a4cb88f76ea7c88a86))
+* **network:** add OVS bridge, bond and internal port resources ([#3405](https://github.com/bpg/terraform-provider-proxmox/issues/3405)) ([c8ecfa5](https://github.com/bpg/terraform-provider-proxmox/commit/c8ecfa53696f1bd481b12cd51ff647daf2d2a72b))
+* **provider:** migrate cluster firewall security group to framework ([#3359](https://github.com/bpg/terraform-provider-proxmox/issues/3359)) ([cbe3ae1](https://github.com/bpg/terraform-provider-proxmox/commit/cbe3ae10f4c184d9688eb4ab6d746e33144f638a))
+
+
+### Bug Fixes
+
+* **acme:** mark DNS plugin `data_wo` as sensitive ([#3402](https://github.com/bpg/terraform-provider-proxmox/issues/3402)) ([006f875](https://github.com/bpg/terraform-provider-proxmox/commit/006f8750c25223627542c665aa856a99a59e7a53))
+* **file:** replace the file when its `source_file` changes ([#3439](https://github.com/bpg/terraform-provider-proxmox/issues/3439)) ([c1dcf89](https://github.com/bpg/terraform-provider-proxmox/commit/c1dcf89c1879a105faa09cfce98565f885d58bb6))
+* **vm:** apply a disk path_in_datastore change to another volume ([#3441](https://github.com/bpg/terraform-provider-proxmox/issues/3441)) ([0ed9fd4](https://github.com/bpg/terraform-provider-proxmox/commit/0ed9fd4fda2f33bc153ca4d3b21ba4627b5313cd))
+* **vm:** prevent recurring diffs for missing network device slots ([#3451](https://github.com/bpg/terraform-provider-proxmox/issues/3451)) ([49a8b4e](https://github.com/bpg/terraform-provider-proxmox/commit/49a8b4eafde6ce45eaab96a5b8183371a8003342))
+
+
+### Miscellaneous
+
+* **ci:** update googleapis/release-please-action digest (668c1de → 551209b) ([#3464](https://github.com/bpg/terraform-provider-proxmox/issues/3464)) ([ccc4b09](https://github.com/bpg/terraform-provider-proxmox/commit/ccc4b0941e327997f71f046b3990340a3fa916cb))
+* **deps:** update module golang.org/x/crypto (v0.61.0 → v0.62.0) ([#3465](https://github.com/bpg/terraform-provider-proxmox/issues/3465)) ([24ed034](https://github.com/bpg/terraform-provider-proxmox/commit/24ed0345dfd20ba28eddd9f3ed42581767668ee7))
+
 ## [0.126.0](https://github.com/bpg/terraform-provider-proxmox/compare/v0.125.2...v0.126.0) (2026-12-13)
 
 
