@@ -307,6 +307,7 @@
       <td align="center" valign="top" width="14.28%"><a href="https://joshazmy.me"><img src="https://avatars.githubusercontent.com/u/202548906?v=4&size=100" width="100px" height="100px" alt="Joshua Azmy"/><br /><sub><b>Joshua Azmy</b></sub></a><br /><a href="https://github.com/bpg/terraform-provider-proxmox/commits?author=joshazmy" title="Code">💻</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/krasiaa123"><img src="https://avatars.githubusercontent.com/u/70010605?v=4&size=100" width="100px" height="100px" alt="Krasimir K. Rangelov"/><br /><sub><b>Krasimir K. Rangelov</b></sub></a><br /><a href="https://github.com/bpg/terraform-provider-proxmox/commits?author=krasiaa123" title="Code">💻</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/krapplehu"><img src="https://avatars.githubusercontent.com/u/206579985?v=4&size=100" width="100px" height="100px" alt="Krapple"/><br /><sub><b>Krapple</b></sub></a><br /><a href="https://github.com/bpg/terraform-provider-proxmox/commits?author=krapplehu" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/laurynas-jonusas"><img src="https://avatars.githubusercontent.com/u/184941396?v=4&size=100" width="100px" height="100px" alt="laurynas-jonusas"/><br /><sub><b>laurynas-jonusas</b></sub></a><br /><a href="https://github.com/bpg/terraform-provider-proxmox/commits?author=laurynas-jonusas" title="Code">💻</a></td>
     </tr>
   </tbody>
   <tfoot>
