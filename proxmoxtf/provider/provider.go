@@ -51,6 +51,7 @@ func providerConfigure(ctx context.Context, d *schema.ResourceData) (any, diag.D
 
 	// Check environment variables
 	endpoint := utils.GetAnyStringEnv("PROXMOX_VE_ENDPOINT", "PM_VE_ENDPOINT")
+	caFile := utils.GetAnyStringEnv("PROXMOX_VE_CA_FILE")
 	insecure := utils.GetAnyBoolEnv("PROXMOX_VE_INSECURE", "PM_VE_INSECURE")
 	minTLS := utils.GetAnyStringEnv("PROXMOX_VE_MIN_TLS", "PM_VE_MIN_TLS")
 	authTicket := utils.GetAnyStringEnv("PROXMOX_VE_AUTH_TICKET", "PM_VE_AUTH_TICKET")
@@ -64,7 +65,11 @@ func providerConfigure(ctx context.Context, d *schema.ResourceData) (any, diag.D
 		endpoint = v.(string)
 	}
 
-	if v, ok := d.GetOk(mkProviderInsecure); ok {
+	if v, ok := d.GetOk(mkProviderCAFile); ok {
+		caFile = v.(string)
+	}
+
+	if v, ok := d.GetOkExists(mkProviderInsecure); ok { //nolint:staticcheck // Preserve explicit false.
 		insecure = v.(bool)
 	}
 
@@ -117,7 +122,7 @@ func providerConfigure(ctx context.Context, d *schema.ResourceData) (any, diag.D
 	creds, err = api.NewCredentials(username, password, otp, apiToken, authTicket, csrfPreventionToken)
 	diags = append(diags, diag.FromErr(err)...)
 
-	conn, err = api.NewConnection(endpoint, insecure, minTLS, apiHeaders)
+	conn, err = api.NewConnectionWithCA(endpoint, insecure, minTLS, apiHeaders, caFile)
 	diags = append(diags, diag.FromErr(err)...)
 
 	if diags.HasError() {
