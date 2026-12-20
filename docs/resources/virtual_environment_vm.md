@@ -45,7 +45,7 @@ resource "proxmox_virtual_environment_vm" "ubuntu_vm" {
 
   disk {
     datastore_id = "local-lvm"
-    import_from  = proxmox_virtual_environment_download_file.latest_ubuntu_22_jammy_qcow2_img.id
+    import_from  = proxmox_download_file.latest_ubuntu_22_jammy_qcow2_img.id
     interface    = "scsi0"
   }
 
@@ -89,7 +89,7 @@ resource "proxmox_virtual_environment_vm" "ubuntu_vm" {
   }
 }
 
-resource "proxmox_virtual_environment_download_file" "latest_ubuntu_22_jammy_qcow2_img" {
+resource "proxmox_download_file" "latest_ubuntu_22_jammy_qcow2_img" {
   content_type = "import"
   datastore_id = "local"
   node_name    = "pve"
@@ -278,14 +278,14 @@ output "ubuntu_vm_public_key" {
         - `vmdk` - VMware Disk Image.
     - `file_id` - (Optional) The file ID for a disk image when importing a disk into VM. The ID format is
           `<datastore_id>:<content_type>/<file_name>`, for example `local:iso/centos8.img`, without whitespace, `,` or `=`.
-          Can be also taken from `proxmox_virtual_environment_download_file` resource. Prefer `import_from` for
+          Can be also taken from `proxmox_download_file` resource. Prefer `import_from` for
           uncompressed images.
           Use `file_id` when working with compressed cloud images (e.g., `.qcow2.xz`) that were downloaded
           with `content_type = "iso"` and `decompression_algorithm` set. See the
           [Create a VM from a Cloud Image](../guides/cloud-image.md) guide for examples.
     - `import_from` - (Optional) The file ID for a disk image to import into VM. The image must be of `import` content type
        (uncompressed images only). The ID format is `<datastore_id>:import/<file_name>`, for example `local:import/centos8.qcow2`.
-       Can be also taken from `proxmox_virtual_environment_download_file` resource. Note: compressed images downloaded with
+       Can be also taken from `proxmox_download_file` resource. Note: compressed images downloaded with
        `decompression_algorithm` cannot use `import_from`; use `file_id` instead.
     - `interface` - (Required) The disk interface for Proxmox, currently `scsi`,
         `sata` and `virtio` interfaces are supported. Append the disk index at

@@ -29,7 +29,7 @@ locals {
 }
 
 # Only download if the image doesn't already exist
-resource "proxmox_virtual_environment_download_file" "ubuntu_noble" {
+resource "proxmox_download_file" "ubuntu_noble" {
   count = local.image_exists ? 0 : 1
 
   datastore_id = "local"

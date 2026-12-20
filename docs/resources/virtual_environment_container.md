@@ -339,7 +339,7 @@ The `mount_point.volume` attribute accepts three forms:
 - `operating_system` - (Required) The Operating System configuration.
     - `template_file_id` - (Required) The identifier for an OS template file.
        The ID format is `<datastore_id>:<content_type>/<file_name>`, for example `local:iso/jammy-server-cloudimg-amd64.tar.gz`.
-       Can be also taken from `proxmox_virtual_environment_download_file` resource, or from the output of `pvesm list <storage>`.
+       Can be also taken from `proxmox_download_file` resource, or from the output of `pvesm list <storage>`.
     - `type` - (Optional) The type (defaults to `unmanaged`).
         - `alpine` - Alpine.
         - `archlinux` - Arch Linux.

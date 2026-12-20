@@ -15,7 +15,7 @@ This guide covers the full VM lifecycle — from creation through day-2 updates 
 A typical VM starts with a cloud image download and a `proxmox_virtual_environment_vm` resource:
 
 ```terraform
-resource "proxmox_virtual_environment_download_file" "ubuntu_cloud_image" {
+resource "proxmox_download_file" "ubuntu_cloud_image" {
   content_type = "iso"
   datastore_id = "local"
   node_name    = var.virtual_environment_node_name
@@ -51,7 +51,7 @@ resource "proxmox_virtual_environment_vm" "example" {
 
   disk {
     datastore_id = var.datastore_id
-    file_id      = proxmox_virtual_environment_download_file.ubuntu_cloud_image.id
+    file_id      = proxmox_download_file.ubuntu_cloud_image.id
     interface    = "virtio0"
     iothread     = true
     discard      = "on"
