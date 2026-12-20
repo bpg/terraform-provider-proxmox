@@ -7,11 +7,17 @@
 package resource
 
 import (
+	"context"
+	"crypto/tls"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/stretchr/testify/require"
 
 	"github.com/bpg/terraform-provider-proxmox/proxmoxtf/test"
 )
@@ -261,4 +267,62 @@ func Test_fileGetSourceFileName(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Test_readURLUsesSourceTLSSettings checks the change check against a self-signed source that only speaks TLS 1.2:
+// it must connect with the source's own `insecure` and `min_tls`, as the download does.
+func Test_readURLUsesSourceTLSSettings(t *testing.T) {
+	t.Parallel()
+
+	modified := time.Date(2026, time.January, 10, 12, 0, 0, 0, time.UTC)
+
+	source := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"v1"`)
+		http.ServeContent(w, r, "user-data.yaml", modified, strings.NewReader("#cloud-config\n"))
+	}))
+	source.TLS = &tls.Config{MaxVersion: tls.VersionTLS12}
+	source.StartTLS()
+	t.Cleanup(source.Close)
+
+	url := source.URL + "/user-data.yaml"
+
+	t.Run("source insecure and min_tls are honoured", func(t *testing.T) {
+		t.Parallel()
+
+		client, err := fileSourceHTTPClient(true, "1.2")
+		require.NoError(t, err)
+
+		fileModificationDate, fileSize, fileTag, err := readURL(client)(context.Background(), url)
+		require.NoError(t, err)
+		require.Equal(t, "2026-01-10T12:00:00Z", fileModificationDate)
+		require.Equal(t, int64(len("#cloud-config\n")), fileSize)
+		require.Equal(t, "v1", fileTag)
+	})
+
+	t.Run("certificate is verified without source insecure", func(t *testing.T) {
+		t.Parallel()
+
+		client, err := fileSourceHTTPClient(false, "1.2")
+		require.NoError(t, err)
+
+		_, _, _, err = readURL(client)(context.Background(), url)
+		require.ErrorContains(t, err, "certificate")
+	})
+
+	t.Run("default min_tls refuses a TLS 1.2 source", func(t *testing.T) {
+		t.Parallel()
+
+		client, err := fileSourceHTTPClient(true, "")
+		require.NoError(t, err)
+
+		_, _, _, err = readURL(client)(context.Background(), url)
+		require.ErrorContains(t, err, "protocol version")
+	})
+
+	t.Run("invalid min_tls", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := fileSourceHTTPClient(true, "2.0")
+		require.Error(t, err)
+	})
 }

@@ -426,18 +426,9 @@ func fileCreate(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnos
 				"url": sourceFilePath,
 			})
 
-			minTLSVersion, e := api.GetMinTLSVersion(sourceFileMinTLS)
+			httpClient, e := fileSourceHTTPClient(sourceFileInsecure, sourceFileMinTLS)
 			if e != nil {
 				return diag.FromErr(e)
-			}
-
-			httpClient := http.Client{
-				Transport: &http.Transport{
-					TLSClientConfig: &tls.Config{
-						MinVersion:         minTLSVersion,
-						InsecureSkipVerify: sourceFileInsecure, //nolint:gosec
-					},
-				},
 			}
 
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, sourceFilePath, nil)
@@ -910,8 +901,20 @@ func fileRead(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnosti
 	}
 
 	readFileAttrs := readFile
+
 	if fileIsURL(d) {
-		readFileAttrs = readURL(capi.API().HTTP())
+		sourceFileBlock := sourceFile[0].(map[string]any)
+
+		// check the source with the TLS settings it was downloaded with, not the API connection's
+		httpClient, e := fileSourceHTTPClient(
+			sourceFileBlock[mkResourceVirtualEnvironmentFileSourceFileInsecure].(bool),
+			sourceFileBlock[mkResourceVirtualEnvironmentFileSourceFileMinTLS].(string),
+		)
+		if e != nil {
+			return diag.FromErr(e)
+		}
+
+		readFileAttrs = readURL(httpClient)
 	}
 
 	var diags diag.Diagnostics
@@ -983,6 +986,24 @@ func fileRead(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnosti
 	}
 
 	return nil
+}
+
+// fileSourceHTTPClient returns the client that fetches a URL source, set up from the source's own `insecure` and
+// `min_tls` arguments. Both the download and the change check use it, so a source that downloads can be refreshed.
+func fileSourceHTTPClient(insecure bool, minTLS string) (*http.Client, error) {
+	minTLSVersion, err := api.GetMinTLSVersion(minTLS)
+	if err != nil {
+		return nil, err
+	}
+
+	return &http.Client{
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{
+				MinVersion:         minTLSVersion,
+				InsecureSkipVerify: insecure, //nolint:gosec
+			},
+		},
+	}, nil
 }
 
 //nolint:nonamedreturns

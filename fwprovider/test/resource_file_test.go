@@ -13,6 +13,7 @@ package test
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -781,6 +782,70 @@ func TestAccResourceFileURLSourceChange(t *testing.T) {
 			{
 				Config:           config,
 				ConfigPlanChecks: expectAction(plancheck.ResourceActionNoop),
+			},
+		},
+	})
+}
+
+func TestAccResourceFileURLSourceTLS(t *testing.T) {
+	te := InitEnvironment(t)
+
+	content := "#cloud-config\nhostname: tls-source\n"
+	snippetName := SafeResourceName("snippet-url-tls") + ".yaml"
+	modified := time.Date(2026, time.January, 10, 12, 0, 0, 0, time.UTC)
+
+	// a self-signed source that only speaks TLS 1.2: the provider's own minimum (TLS 1.3 by default) refuses it, so
+	// both the download and the change check have to use the source_file block's `insecure` and `min_tls`
+	source := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"v1"`)
+		http.ServeContent(w, r, snippetName, modified, strings.NewReader(content))
+	}))
+	source.TLS = &tls.Config{MaxVersion: tls.VersionTLS12}
+	source.StartTLS()
+	t.Cleanup(source.Close)
+
+	t.Cleanup(func() {
+		err := te.NodeStorageClient().DeleteDatastoreFile(context.Background(), fmt.Sprintf("snippets/%s", snippetName)).Err()
+		if err != nil {
+			t.Logf("cleanup: failed to delete snippet %s: %v", snippetName, err)
+		}
+	})
+
+	te.AddTemplateVars(map[string]any{
+		"SnippetURL": source.URL + "/" + snippetName,
+	})
+
+	config := te.RenderConfig(`
+		resource "proxmox_virtual_environment_file" "url_tls" {
+			content_type = "snippets"
+			datastore_id = "local"
+			node_name    = "{{.NodeName}}"
+			source_file {
+				path     = "{{.SnippetURL}}"
+				insecure = true
+				min_tls  = "1.2"
+			}
+		}`)
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				Check: ResourceAttributes("proxmox_virtual_environment_file.url_tls", map[string]string{
+					"file_modification_date": "2026-01-10T12:00:00Z",
+					"file_size":              strconv.Itoa(len(content)),
+					"file_tag":               "v1",
+					"source_file.0.changed":  "false",
+				}),
+			},
+			{
+				Config: config,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("proxmox_virtual_environment_file.url_tls", plancheck.ResourceActionNoop),
+					},
+				},
 			},
 		},
 	})
