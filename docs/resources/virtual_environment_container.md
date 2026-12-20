@@ -215,16 +215,25 @@ The `mount_point.volume` attribute accepts three forms:
     on. Backend-agnostic — works with directory, LVM, LVM-thin, ZFS, Ceph
     RBD, NFS, and any other configured Proxmox storage.
     - `datastore_id` - (Optional) The Proxmox storage ID where the rootfs
-        volume is created (defaults to `local`).
+        volume is created (defaults to `local`). A rootfs volume cannot be
+        moved after creation: changing this on an existing container does not
+        move the volume. To place the rootfs on another datastore, recreate the
+        container with the new value.
     - `size` - (Optional) The size of the root filesystem in gigabytes (defaults
         to `4`). When set to 0 a directory or zfs/btrfs subvolume will be created.
-        Requires `datastore_id` to be set.
+        Requires `datastore_id` to be set. Growing the size resizes the volume in
+        place; shrinking is not supported and recreates the container.
     - `acl` (Optional) Explicitly enable or disable ACL support.
     - `mount_options` (Optional) List of extra mount options.
     - `quota` (Optional) Enable user quotas for the container rootfs.
     - `replicate` (Optional) Whether to include this volume in a storage replication job (defaults to `true`).
     - `path_in_datastore` (Computed) The in-datastore path to the disk image.
         Use this attribute for cross-resource references.
+
+    -> The `disk` block has no `backup` attribute. Whether a volume is included
+    in `vzdump` backups is controlled per volume, and the provider exposes that
+    switch only on `mount_point` volumes, not on the container rootfs. The
+    rootfs is always included in backups that cover the container.
 - `environment_variables` - (Optional) A map of runtime environment variables for the container init process.
 - `initialization` - (Optional) The initialization configuration.
     - `dns` - (Optional) The DNS configuration.
@@ -311,6 +320,14 @@ The `mount_point.volume` attribute accepts three forms:
     - `container_id` - (Required) Starting ID in the container namespace.
     - `host_id` - (Required) Starting ID in the host namespace.
     - `size` - (Required) Number of IDs to map (must be at least `1`).
+
+    -> The provider does not expose raw LXC configuration. `idmap` is the only
+    `lxc.*` key it manages. Other `lxc.*` entries, including
+    `lxc.cgroup2.devices.allow`, are not settable through the provider. Add them
+    to `/etc/pve/lxc/<id>.conf` on the node for manual use; the provider does not
+    read them back, and an update that touches `idmap` rewrites those entries.
+    Use `device_passthrough` for device access instead, which is managed through
+    the Proxmox API.
 - `device_passthrough` - (Optional) Device to pass through to the container (multiple blocks supported).
     - `deny_write` - (Optional) Deny the container to write to the device (defaults to `false`).
     - `gid` - (Optional) Group ID to be assigned to the device node.

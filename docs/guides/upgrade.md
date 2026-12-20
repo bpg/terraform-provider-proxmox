@@ -33,6 +33,8 @@ This guide documents breaking changes across provider versions and the recommend
 
 5. Run `terraform plan` and review the output. Look for unexpected resource recreation or attribute changes.
 
+   For `proxmox_virtual_environment_vm` and `proxmox_virtual_environment_container`, run the plan after a refresh (`terraform plan`) rather than with `-refresh=false`, so the state is reconciled with the API before the diff is computed. On a VM or container with disks, rootfs, or boot storage, this is what reveals a schema migration that would otherwise only show up as an apply that rewrites the disk or its `datastore_id`. Review any `disk` or `mount_point` change before applying it.
+
 6. Apply when satisfied.
 
 -> **Tip:** Upgrade one minor version at a time when crossing multiple breaking changes. This makes it easier to isolate issues.
