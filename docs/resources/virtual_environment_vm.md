@@ -562,13 +562,16 @@ output "ubuntu_vm_public_key" {
     - `order` - (Optional) A non-negative number defining the general startup
         order (defaults to `-1`, meaning no specific order).
     - `up_delay` - (Optional) A non-negative number defining the delay in
-        seconds before the next VM is started.
+        seconds before the next VM is started (defaults to `-1`, meaning no delay).
     - `down_delay` - (Optional) A non-negative number defining the shutdown
         timeout in seconds. When the node stops all guests (e.g. on host
         shutdown), Proxmox VE waits this long for the VM to shut down before
         stopping it. It is also the default timeout for a shutdown of this
         VM that doesn't set one. When unset, the node's bulk stop timeout is
         used (180 seconds by default).
+
+    The block is read back on refresh, so `startup` settings a VM already has in
+    Proxmox VE appear in state even when the configuration omits the block.
 - `tablet_device` - (Optional) Whether to enable the USB tablet device (defaults
     to `true`).
 - `tags` - (Optional) A list of tags of the VM. This is only meta information (
@@ -749,6 +752,25 @@ apply.
 
 ## Important Notes
 
+### Changes that force replacement
+
+Most attribute changes are applied to the existing VM in place. These changes destroy and recreate
+the VM instead:
+
+- `vm_id` — a new ID needs a new VM. Changing it to the ID the VM already has is a no-op.
+- Any attribute inside the `clone` block (`vm_id`, `node_name`, `datastore_id`, `full`, `retries`).
+  The clone block describes how the VM was created, so it cannot be re-applied afterwards.
+- `amd_sev` — adding or removing the block. Changing options inside the block only reboots the VM;
+  see [AMD SEV](#amd-sev).
+- The cloud-init file attributes `initialization.user_data_file_id`,
+  `initialization.vendor_data_file_id`, `initialization.network_data_file_id`, and
+  `initialization.meta_data_file_id`.
+
+Changes to `bios`, `machine`, `cpu`, `disk`, `cdrom`, `efi_disk`, `initialization`, `tpm_state`,
+`memory`, and the other blocks are applied in place. Some of them need a VM reboot or shutdown to
+take effect, controlled by `reboot_after_update`. Changing `tpm_state.version` is the exception: it
+recreates the VM because Proxmox only sets the TPM version at creation time.
+
 ### `local-lvm` Datastore
 
 The `local-lvm` is the **default datastore** for many configuration blocks, including `initialization` and `tpm_state`, which may not seem to be related to "storage".
@@ -907,6 +929,138 @@ resource "proxmox_virtual_environment_vm" "uefi_vm" {
 available there. The provider still defaults `bios` to `seabios`, so set
 `bios = "ovmf"` explicitly together with `cpu.architecture = "aarch64"`.
 `efi_disk.type` is ignored on `aarch64`.
+
+## Example: Full clone with a static IPv4 address
+
+Clone a template into a new VM with its own ID, size the CPU and memory, resize
+the boot disk to `scsi0`, and give it a static IPv4 address instead of DHCP.
+
+```hcl
+resource "proxmox_virtual_environment_vm" "ubuntu_clone" {
+  name      = "terraform-provider-proxmox-ubuntu-clone"
+  node_name = "first-node"
+  vm_id     = 4322
+
+  clone {
+    vm_id = proxmox_virtual_environment_vm.ubuntu_template.id
+    full  = true
+  }
+
+  cpu {
+    cores = 4
+  }
+
+  memory {
+    dedicated = 4096
+  }
+
+  disk {
+    datastore_id = "local-lvm"
+    interface    = "scsi0"
+    size         = 32
+  }
+
+  initialization {
+    ip_config {
+      ipv4 {
+        address = "192.168.10.20/24"
+        gateway = "192.168.10.1"
+      }
+    }
+  }
+}
+```
+
+The address is applied by cloud-init at first boot, so the clone source must
+have cloud-init enabled. Leave the `ipv4` block as `address = "dhcp"` to keep
+autodiscovery. See [Cloning](#cloning) for how inherited disks and their
+attributes behave.
+
+## Example: Windows 11
+
+A Windows 11 guest needs UEFI (`bios = "ovmf"`), a TPM (`tpm_state`), and a disk
+on a SCSI interface. This example also shows several CD-ROM drives, a host PCI
+device passed through by mapping, NUMA host nodes, and CPU core affinity.
+
+```hcl
+resource "proxmox_virtual_environment_vm" "windows11" {
+  name      = "terraform-provider-proxmox-windows11"
+  node_name = "first-node"
+
+  bios    = "ovmf"
+  machine = "q35" # required for PCIe passthrough and most modern Windows features
+
+  cpu {
+    cores    = 8
+    type     = "x86-64-v2-AES"
+    numa     = true
+    affinity = "0-7" # run the vCPUs on host cores 0 through 7
+  }
+
+  numa {
+    device    = "numa0"
+    cpus      = "0-7"
+    memory    = 8192
+    hostnodes = "0-1"
+    policy    = "preferred"
+  }
+
+  memory {
+    dedicated = 8192
+  }
+
+  efi_disk {
+    datastore_id      = "local-lvm"
+    type              = "4m"
+    pre_enrolled_keys = true # enroll the Microsoft and distribution keys for Secure Boot
+  }
+
+  tpm_state {
+    datastore_id = "local-lvm"
+    version      = "v2.0"
+  }
+
+  # scsi0 is the OS disk; pair it with the default virtio-scsi controller
+  disk {
+    datastore_id = "local-lvm"
+    interface    = "scsi0"
+    size         = 64
+  }
+
+  # Windows installation media and the virtio-win driver ISO
+  cdrom {
+    file_id   = "local:iso/windows11.iso"
+    interface = "ide0"
+  }
+
+  cdrom {
+    file_id   = "local:iso/virtio-win.iso"
+    interface = "ide1"
+  }
+
+  hostpci {
+    device  = "hostpci0"
+    mapping = "gpu"
+    pcie    = true
+  }
+
+  operating_system {
+    type = "win11"
+  }
+
+  network_device {
+    bridge = "vmbr0"
+    model  = "virtio"
+  }
+}
+```
+
+`pre_enrolled_keys` requires `efi_disk.type = "4m"` (the default for a new EFI
+disk is `2m`, which does not support Secure Boot). `hostpci.mapping` names a
+cluster resource mapping, so it works with API token authentication; using
+`hostpci.id` instead requires a `root@pam` password. See
+[Example: UEFI boot](#example-uefi-boot) and the [`hostpci`](#argument-reference)
+and [`cdrom`](#argument-reference) arguments for the full set of options.
 
 ## Pool Management
 

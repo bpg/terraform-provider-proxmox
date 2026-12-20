@@ -575,6 +575,10 @@ The Proxmox API requires unique IDs within the cluster but doesn't support reser
 
 To reduce conflicts, set `random_vm_ids = true` in the provider block. This generates random IDs (checked for uniqueness via the API) instead of sequential ones.
 
+The provider resolves the ID with `GET /cluster/nextid`, authenticated with the same credentials as the rest of the apply — the `api_token` argument or `PROXMOX_VE_API_TOKEN`, falling back to `username`/`password` or `PROXMOX_VE_USERNAME`/`PROXMOX_VE_PASSWORD`. Any authenticated user can call it; it needs no special privilege.
+
+`nextid` only reports whether an ID is free, it does not reserve it. The provider calls it in a short retry loop (about 6 seconds, 200 ms apart) to ride out a temporary rejection, then re-checks the ID against the cluster's used IDs and skips ahead to the next free one. A `401`/`403` from `nextid` (expired credentials, or a user that cannot read the cluster) stops the loop and fails the apply with `unable to retrieve the next available VM identifier`. If another client takes the ID between the lookup and the create, the create fails with Proxmox's own `already exists` error — run the apply again.
+
 ## Temporary Directory
 
 Using `proxmox_virtual_environment_file` with `.iso` files or disk images can require a large amount of space in the temporary directory of the computer running Terraform.
