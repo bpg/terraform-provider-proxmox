@@ -57,10 +57,12 @@ After upgrading, a VM whose configuration sets `path_in_datastore` to a differen
 
 ### A changed `source_file` replaces the file again
 
+An empty local file, and a URL whose server sends `Last-Modified` but no `ETag`, are compared too now. Before, a source was compared only when the provider had recorded a date, a size and a tag for it, and an empty file has a size of 0.
+
 `proxmox_virtual_environment_file` is meant to replace the uploaded file when its `source_file` changes. Since v0.33.0 that check never fired, so a changed source was not noticed and the plan showed nothing. It works again:
 
 - For a local file, the provider compares the modification time and the size. It does not read the content, so a new modification time alone counts as a change, for example after `touch` or in a fresh `git clone`.
-- For a URL, it compares the `Last-Modified`, `Content-Length` and `ETag` headers, when the server sent both `Last-Modified` and `ETag` at upload.
+- For a URL, it compares the `Last-Modified`, `Content-Length` and `ETag` headers, when the server sent `Last-Modified` at upload. A server that sends no `Last-Modified` is not compared.
 
 After upgrading, a file whose source differs from what the last apply saw is planned for replacement. Resources that take the file `id` in an attribute that forces replacement are replaced with it, for example a VM with `initialization.user_data_file_id` or a container with `operating_system.template_file_id`. A pipeline that clones the repository on every run gives each local file a new modification time, so it plans these replacements on every run.
 

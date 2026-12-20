@@ -938,28 +938,27 @@ func fileRead(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnosti
 			sourceFileBlock := sourceFile[0].(map[string]any)
 			sourceFilePath := sourceFileBlock[mkResourceVirtualEnvironmentFileSourceFilePath].(string)
 
-			lastFileMD := d.Get(mkResourceVirtualEnvironmentFileFileModificationDate).(string)
-			lastFileSize := int64(d.Get(mkResourceVirtualEnvironmentFileFileSize).(int))
-			lastFileTag := d.Get(mkResourceVirtualEnvironmentFileFileTag).(string)
+			lastSource := fileAttributes{
+				modificationDate: d.Get(mkResourceVirtualEnvironmentFileFileModificationDate).(string),
+				size:             int64(d.Get(mkResourceVirtualEnvironmentFileFileSize).(int)),
+				tag:              d.Get(mkResourceVirtualEnvironmentFileFileTag).(string),
+			}
 
-			fileModificationDate, fileSize, fileTag, err := readFileAttrs(ctx, sourceFilePath)
+			source, err := readFileAttrs(ctx, sourceFilePath)
 			diags = append(diags, diag.FromErr(err)...)
 
 			if err == nil {
-				sourceExists := fileModificationDate != "" || fileSize != 0 || fileTag != ""
+				sourceExists := source != (fileAttributes{})
 
-				changed := false
-				if sourceExists && lastFileMD != "" && lastFileSize != 0 && lastFileTag != "" {
-					changed = lastFileMD != fileModificationDate || lastFileSize != fileSize || lastFileTag != fileTag
-				}
+				changed := source.changedSince(lastSource)
 
 				if sourceExists && !changed {
 					// keep the stored attributes while the source differs, or a saved refresh would lose the replacement
-					err = d.Set(mkResourceVirtualEnvironmentFileFileModificationDate, fileModificationDate)
+					err = d.Set(mkResourceVirtualEnvironmentFileFileModificationDate, source.modificationDate)
 					diags = append(diags, diag.FromErr(err)...)
-					err = d.Set(mkResourceVirtualEnvironmentFileFileSize, fileSize)
+					err = d.Set(mkResourceVirtualEnvironmentFileFileSize, source.size)
 					diags = append(diags, diag.FromErr(err)...)
-					err = d.Set(mkResourceVirtualEnvironmentFileFileTag, fileTag)
+					err = d.Set(mkResourceVirtualEnvironmentFileFileTag, source.tag)
 					diags = append(diags, diag.FromErr(err)...)
 				}
 
@@ -985,19 +984,40 @@ func fileRead(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnosti
 	return nil
 }
 
-//nolint:nonamedreturns
+// fileAttributes describes the source of a file at the time it was read: a local file by
+// its modification time and size, a URL by the `Last-Modified`, `Content-Length` and `ETag`
+// headers. A header the server did not send is left at its zero value.
+type fileAttributes struct {
+	modificationDate string
+	size             int64
+	tag              string
+}
+
+// changedSince tells whether the source differs from the attributes recorded at upload.
+// The source is compared only when its modification date is known on both sides: an empty
+// local file has a size of 0 but a modification date, while `ETag` or `Content-Length` alone
+// are not enough to tell a change (an `ETag` may differ between CDN nodes for the same file,
+// and an edit may keep the size).
+func (a fileAttributes) changedSince(last fileAttributes) bool {
+	if last.modificationDate == "" || a.modificationDate == "" {
+		return false
+	}
+
+	return a != last
+}
+
 func readFile(
 	ctx context.Context,
 	sourceFilePath string,
-) (fileModificationDate string, fileSize int64, fileTag string, err error) {
+) (fileAttributes, error) {
 	f, err := os.Open(sourceFilePath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			// File does not exist, return zero values and no error
-			return "", 0, "", nil
+			return fileAttributes{}, nil
 		}
 
-		return fileModificationDate, fileSize, fileTag, fmt.Errorf("failed to open the file: %w", err)
+		return fileAttributes{}, fmt.Errorf("failed to open the file: %w", err)
 	}
 
 	defer func(f *os.File) {
@@ -1011,14 +1031,14 @@ func readFile(
 
 	fileInfo, err := f.Stat()
 	if err != nil {
-		return fileModificationDate, fileSize, fileTag, fmt.Errorf("failed to stat the file: %w", err)
+		return fileAttributes{}, fmt.Errorf("failed to stat the file: %w", err)
 	}
 
-	fileModificationDate = fileInfo.ModTime().UTC().Format(time.RFC3339)
-	fileSize = fileInfo.Size()
-	fileTag = fmt.Sprintf("%x-%x", fileInfo.ModTime().UTC().Unix(), fileInfo.Size())
-
-	return fileModificationDate, fileSize, fileTag, nil
+	return fileAttributes{
+		modificationDate: fileInfo.ModTime().UTC().Format(time.RFC3339),
+		size:             fileInfo.Size(),
+		tag:              fmt.Sprintf("%x-%x", fileInfo.ModTime().UTC().Unix(), fileInfo.Size()),
+	}, nil
 }
 
 func readURL(
@@ -1026,19 +1046,19 @@ func readURL(
 ) func(
 	ctx context.Context,
 	sourceFilePath string,
-) (fileModificationDate string, fileSize int64, fileTag string, err error) {
+) (fileAttributes, error) {
 	return func(
 		ctx context.Context,
 		sourceFilePath string,
-	) (string, int64, string, error) {
+	) (fileAttributes, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodHead, sourceFilePath, nil)
 		if err != nil {
-			return "", 0, "", fmt.Errorf("failed to create a new request: %w", err)
+			return fileAttributes{}, fmt.Errorf("failed to create a new request: %w", err)
 		}
 
 		res, err := httClient.Do(req) //nolint:bodyclose
 		if err != nil {
-			return "", 0, "", fmt.Errorf("failed to HEAD the URL: %w", err)
+			return fileAttributes{}, fmt.Errorf("failed to HEAD the URL: %w", err)
 		}
 
 		defer utils.CloseOrLogError(ctx)(res.Body)
@@ -1050,12 +1070,10 @@ func readURL(
 				"status": res.Status,
 			})
 
-			return "", 0, "", nil
+			return fileAttributes{}, nil
 		}
 
-		fileModificationDate := ""
-		fileSize := res.ContentLength
-		fileTag := ""
+		source := fileAttributes{size: res.ContentLength}
 		httpLastModified := res.Header.Get("Last-Modified")
 
 		if httpLastModified != "" {
@@ -1065,11 +1083,11 @@ func readURL(
 			if err != nil {
 				timeParsed, err = time.Parse(time.RFC1123Z, httpLastModified)
 				if err != nil {
-					return fileModificationDate, fileSize, fileTag, fmt.Errorf("failed to parse Last-Modified header: %w", err)
+					return source, fmt.Errorf("failed to parse Last-Modified header: %w", err)
 				}
 			}
 
-			fileModificationDate = timeParsed.UTC().Format(time.RFC3339)
+			source.modificationDate = timeParsed.UTC().Format(time.RFC3339)
 		}
 
 		httpTag := res.Header.Get("ETag")
@@ -1078,11 +1096,11 @@ func readURL(
 			httpTagParts := strings.Split(httpTag, "\"")
 
 			if len(httpTagParts) > 1 {
-				fileTag = httpTagParts[1]
+				source.tag = httpTagParts[1]
 			}
 		}
 
-		return fileModificationDate, fileSize, fileTag, nil
+		return source, nil
 	}
 }
 
