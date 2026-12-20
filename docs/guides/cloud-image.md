@@ -30,7 +30,7 @@ resource "proxmox_virtual_environment_vm" "centos_vm" {
 
   disk {
     datastore_id = "local-lvm"
-    import_from  = proxmox_virtual_environment_download_file.centos_cloud_image.id
+    import_from  = proxmox_download_file.centos_cloud_image.id
     interface    = "virtio0"
     iothread     = true
     discard      = "on"
@@ -38,7 +38,7 @@ resource "proxmox_virtual_environment_vm" "centos_vm" {
   }
 }
 
-resource "proxmox_virtual_environment_download_file" "centos_cloud_image" {
+resource "proxmox_download_file" "centos_cloud_image" {
   content_type = "import"
   datastore_id = "local"
   node_name    = "pve"
@@ -66,7 +66,7 @@ resource "proxmox_virtual_environment_vm" "ubuntu_vm" {
 
   disk {
     datastore_id = "local-lvm"
-    import_from  = proxmox_virtual_environment_download_file.ubuntu_cloud_image.id
+    import_from  = proxmox_download_file.ubuntu_cloud_image.id
     interface    = "virtio0"
     iothread     = true
     discard      = "on"
@@ -74,7 +74,7 @@ resource "proxmox_virtual_environment_vm" "ubuntu_vm" {
   }
 }
 
-resource "proxmox_virtual_environment_download_file" "ubuntu_cloud_image" {
+resource "proxmox_download_file" "ubuntu_cloud_image" {
   content_type = "import"
   datastore_id = "local"
   node_name    = "pve"
@@ -104,7 +104,7 @@ locals {
   coreos_checksum     = local.coreos_qemu_stable.sha256
 }
 
-resource "proxmox_virtual_environment_download_file" "coreos_image" {
+resource "proxmox_download_file" "coreos_image" {
   content_type = "iso"
   datastore_id = "local"
   node_name    = "pve"
@@ -137,7 +137,7 @@ resource "proxmox_virtual_environment_vm" "coreos_vm" {
   disk {
     datastore_id = "local-lvm"
     # use file_id instead of import_from for decompressed images
-    file_id   = proxmox_virtual_environment_download_file.coreos_image.id
+    file_id   = proxmox_download_file.coreos_image.id
     interface = "virtio0"
     iothread  = true
     discard   = "on"

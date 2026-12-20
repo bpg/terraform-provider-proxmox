@@ -49,5 +49,5 @@ API-only setups cannot manage snippets until Proxmox VE adds an API for it, whic
 ## VMware disk images
 
 Proxmox VE cannot boot a `.vmdk` image directly; it must be imported.
-Upload the image to a datastore with the `import` content type enabled, either with `proxmox_virtual_environment_file` (the content type is detected from the `.vmdk` extension) or with `proxmox_virtual_environment_download_file` and `content_type = "import"`, and reference it from the VM's `disk` block through `import_from`.
+Upload the image to a datastore with the `import` content type enabled, either with `proxmox_virtual_environment_file` (the content type is detected from the `.vmdk` extension) or with `proxmox_download_file` and `content_type = "import"`, and reference it from the VM's `disk` block through `import_from`.
 The import happens through the API and does not require SSH.

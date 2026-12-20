@@ -31,7 +31,7 @@ resource "proxmox_virtual_environment_file" "backup" {
 
 ### Images
 
--> Consider using `proxmox_virtual_environment_download_file` resource instead. Using this resource for images is less efficient (requires to transfer uploaded image to node) though still supported.
+-> Consider using `proxmox_download_file` resource instead. Using this resource for images is less efficient (requires to transfer uploaded image to node) though still supported.
 
 -> The `import` content type is not enabled by default on Proxmox VE storages. To use this resource with `content_type = "import"`, first add `Import` to the allowed content types on the target storage under 'Datacenter > Storage' in the Proxmox web interface.
 
@@ -119,7 +119,7 @@ resource "proxmox_virtual_environment_file" "hook_script" {
 
 ### Container Template (`vztmpl`)
 
--> Consider using `proxmox_virtual_environment_download_file` resource instead. Using this resource for container images is less efficient (requires to transfer uploaded image to node) though still supported.
+-> Consider using `proxmox_download_file` resource instead. Using this resource for container images is less efficient (requires to transfer uploaded image to node) though still supported.
 
 ```hcl
 resource "proxmox_virtual_environment_file" "ubuntu_container_template" {
