@@ -785,3 +785,222 @@ func TestAccResourceFileURLSourceChange(t *testing.T) {
 		},
 	})
 }
+
+func TestAccResourceFileLocalEmptySourceChange(t *testing.T) {
+	te := InitEnvironment(t)
+
+	updatedContent := "#cloud-config\nhostname: updated-content\n"
+
+	snippetFile := CreateTempFile(t, "snippet-local-empty-change-*.yaml", "")
+	snippetPath := strings.ReplaceAll(snippetFile.Name(), `\`, `/`)
+	snippetName := filepath.Base(snippetPath)
+
+	t.Cleanup(func() {
+		err := te.NodeStorageClient().DeleteDatastoreFile(context.Background(), fmt.Sprintf("snippets/%s", snippetName)).Err()
+		if err != nil {
+			t.Logf("cleanup: failed to delete snippet %s: %v", snippetName, err)
+		}
+	})
+
+	te.AddTemplateVars(map[string]any{
+		"SnippetPath": snippetPath,
+	})
+
+	config := te.RenderConfig(`
+		resource "proxmox_virtual_environment_file" "local_empty_change" {
+			datastore_id = "local"
+			node_name    = "{{.NodeName}}"
+			source_file {
+				path = "{{.SnippetPath}}"
+			}
+		}`)
+
+	writeSource := func(content string, offset time.Duration) {
+		t.Helper()
+
+		require.NoError(t, os.WriteFile(snippetPath, []byte(content), 0o600))
+		// the modification time is stored with a second resolution
+		modified := time.Now().Add(offset * time.Minute)
+		require.NoError(t, os.Chtimes(snippetPath, modified, modified))
+	}
+
+	expectAction := func(action plancheck.ResourceActionType) resource.ConfigPlanChecks {
+		return resource.ConfigPlanChecks{
+			PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectResourceAction("proxmox_virtual_environment_file.local_empty_change", action),
+			},
+		}
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes("proxmox_virtual_environment_file.local_empty_change", map[string]string{
+						"content_type":          "snippets",
+						"file_name":             snippetName,
+						"file_size":             "0",
+						"id":                    fmt.Sprintf("local:snippets/%s", snippetName),
+						"source_file.0.changed": "false",
+					}),
+				),
+			},
+			{
+				// an empty local file that did not change is not a change
+				Config:           config,
+				ConfigPlanChecks: expectAction(plancheck.ResourceActionNoop),
+			},
+			{
+				// an empty local file that got content is a change
+				PreConfig:        func() { writeSource(updatedContent, 1) },
+				Config:           config,
+				ConfigPlanChecks: expectAction(plancheck.ResourceActionReplace),
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes("proxmox_virtual_environment_file.local_empty_change", map[string]string{
+						"file_size":             strconv.Itoa(len(updatedContent)),
+						"source_file.0.changed": "false",
+					}),
+				),
+			},
+			{
+				// a local file that became empty is a change
+				PreConfig:        func() { writeSource("", 2) },
+				Config:           config,
+				ConfigPlanChecks: expectAction(plancheck.ResourceActionReplace),
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes("proxmox_virtual_environment_file.local_empty_change", map[string]string{
+						"file_size":             "0",
+						"source_file.0.changed": "false",
+					}),
+				),
+			},
+			{
+				Config:           config,
+				ConfigPlanChecks: expectAction(plancheck.ResourceActionNoop),
+			},
+		},
+	})
+}
+
+func TestAccResourceFileURLSourceChangeLastModifiedOnly(t *testing.T) {
+	te := InitEnvironment(t)
+
+	initialContent := "#cloud-config\nhostname: initial\n"
+	updatedContent := "#cloud-config\nhostname: updated-content\n"
+	snippetName := SafeResourceName("snippet-url-lm-only") + ".yaml"
+
+	// the provider downloads the source itself, so the server only has to be reachable from the test host
+	var (
+		mu       sync.Mutex
+		content  = initialContent
+		modified = time.Date(2026, time.January, 10, 12, 0, 0, 0, time.UTC)
+		etag     = ""
+	)
+
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+
+		if etag != "" {
+			w.Header().Set("ETag", etag)
+		}
+		// ServeContent sends Last-Modified only for a non-zero modification time
+		http.ServeContent(w, r, snippetName, modified, strings.NewReader(content))
+	}))
+	t.Cleanup(source.Close)
+
+	t.Cleanup(func() {
+		err := te.NodeStorageClient().DeleteDatastoreFile(context.Background(), fmt.Sprintf("snippets/%s", snippetName)).Err()
+		if err != nil {
+			t.Logf("cleanup: failed to delete snippet %s: %v", snippetName, err)
+		}
+	})
+
+	te.AddTemplateVars(map[string]any{
+		"SnippetURL": source.URL + "/" + snippetName,
+	})
+
+	config := te.RenderConfig(`
+		resource "proxmox_virtual_environment_file" "url_change" {
+			content_type = "snippets"
+			datastore_id = "local"
+			node_name    = "{{.NodeName}}"
+			source_file {
+				path = "{{.SnippetURL}}"
+			}
+		}`)
+
+	expectAction := func(action plancheck.ResourceActionType) resource.ConfigPlanChecks {
+		return resource.ConfigPlanChecks{
+			PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectResourceAction("proxmox_virtual_environment_file.url_change", action),
+			},
+		}
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		Steps: []resource.TestStep{
+			{
+				// the server sends Last-Modified and Content-Length, but no ETag
+				Config: config,
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes("proxmox_virtual_environment_file.url_change", map[string]string{
+						"content_type":           "snippets",
+						"file_modification_date": "2026-01-10T12:00:00Z",
+						"file_size":              strconv.Itoa(len(initialContent)),
+						"file_tag":               "",
+						"source_file.0.changed":  "false",
+					}),
+				),
+			},
+			{
+				Config:           config,
+				ConfigPlanChecks: expectAction(plancheck.ResourceActionNoop),
+			},
+			{
+				PreConfig: func() {
+					mu.Lock()
+					defer mu.Unlock()
+
+					content = updatedContent
+					modified = modified.Add(time.Hour)
+				},
+				Config:           config,
+				ConfigPlanChecks: expectAction(plancheck.ResourceActionReplace),
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes("proxmox_virtual_environment_file.url_change", map[string]string{
+						"file_modification_date": "2026-01-10T13:00:00Z",
+						"file_size":              strconv.Itoa(len(updatedContent)),
+						"source_file.0.changed":  "false",
+					}),
+				),
+			},
+			{
+				Config:           config,
+				ConfigPlanChecks: expectAction(plancheck.ResourceActionNoop),
+			},
+			{
+				// a server that stops sending Last-Modified is not compared
+				PreConfig: func() {
+					mu.Lock()
+					defer mu.Unlock()
+
+					modified = time.Time{}
+					etag = `"v1"`
+					content = initialContent
+				},
+				Config:           config,
+				ConfigPlanChecks: expectAction(plancheck.ResourceActionNoop),
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes("proxmox_virtual_environment_file.url_change", map[string]string{
+						"file_tag":              "v1",
+						"source_file.0.changed": "false",
+					}),
+				),
+			},
+		},
+	})
+}

@@ -208,7 +208,8 @@ the file was uploaded, and plans to replace the file when they differ:
   example after `touch` or in a fresh `git clone`.
 - For a URL it sends a `HEAD` request and compares the `Last-Modified`,
   `Content-Length` and `ETag` headers. The comparison runs only when the server
-  sent both `Last-Modified` and `ETag` at upload.
+  sent `Last-Modified` at upload; `ETag` or `Content-Length` on their own are
+  not compared.
 
 A local file that no longer exists, or a URL that answers with an error status,
 is not a change.

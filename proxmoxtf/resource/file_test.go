@@ -7,11 +7,20 @@
 package resource
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/bpg/terraform-provider-proxmox/proxmoxtf/test"
 )
@@ -261,4 +270,158 @@ func Test_fileGetSourceFileName(t *testing.T) {
 			}
 		})
 	}
+}
+
+func Test_fileAttributesChangedSince(t *testing.T) {
+	t.Parallel()
+
+	// an empty local file: the size is 0, but the date and the tag are recorded
+	empty := fileAttributes{modificationDate: "2026-01-10T12:00:00Z", size: 0, tag: "69623f40-0"}
+
+	tests := []struct {
+		name string
+		last fileAttributes
+		cur  fileAttributes
+		want bool
+	}{
+		{"both missing", fileAttributes{}, fileAttributes{}, false},
+		{"nothing recorded", fileAttributes{}, empty, false},
+		{"source is gone", empty, fileAttributes{}, false},
+		{"unchanged empty local file", empty, empty, false},
+		{
+			"empty local file gets content",
+			empty,
+			fileAttributes{modificationDate: "2026-01-10T12:01:00Z", size: 12, tag: "69623f43c-c"},
+			true,
+		},
+		{
+			"local file becomes empty",
+			fileAttributes{modificationDate: "2026-01-10T12:01:00Z", size: 12, tag: "69623f43c-c"},
+			empty,
+			true,
+		},
+		{
+			"unchanged URL with Last-Modified only",
+			fileAttributes{modificationDate: "2026-01-10T12:00:00Z", size: 12},
+			fileAttributes{modificationDate: "2026-01-10T12:00:00Z", size: 12},
+			false,
+		},
+		{
+			"changed URL with Last-Modified only",
+			fileAttributes{modificationDate: "2026-01-10T12:00:00Z", size: 12},
+			fileAttributes{modificationDate: "2026-01-10T13:00:00Z", size: 14},
+			true,
+		},
+		{
+			"URL with ETag and Content-Length only",
+			fileAttributes{size: 12, tag: "v1"},
+			fileAttributes{size: 14, tag: "v2"},
+			false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := tt.cur.changedSince(tt.last); got != tt.want {
+				t.Errorf("changedSince() got = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func Test_readFile(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "source")
+
+	err := os.WriteFile(path, nil, 0o600)
+	require.NoError(t, err)
+
+	modified := time.Date(2026, time.January, 10, 12, 0, 0, 0, time.UTC)
+	require.NoError(t, os.Chtimes(path, modified, modified))
+
+	empty, err := readFile(context.Background(), path)
+	require.NoError(t, err)
+	assert.Equal(t, fileAttributes{modificationDate: "2026-01-10T12:00:00Z", size: 0, tag: "69623f40-0"}, empty)
+
+	err = os.WriteFile(path, []byte("#cloud-config\n"), 0o600)
+	require.NoError(t, err)
+	require.NoError(t, os.Chtimes(path, modified.Add(time.Minute), modified.Add(time.Minute)))
+
+	filled, err := readFile(context.Background(), path)
+	require.NoError(t, err)
+	assert.True(t, filled.changedSince(empty), "an empty local file that got content is a change")
+
+	err = os.WriteFile(path, nil, 0o600)
+	require.NoError(t, err)
+	require.NoError(t, os.Chtimes(path, modified.Add(2*time.Minute), modified.Add(2*time.Minute)))
+
+	cleared, err := readFile(context.Background(), path)
+	require.NoError(t, err)
+	assert.True(t, cleared.changedSince(filled), "a local file that became empty is a change")
+
+	missing, err := readFile(context.Background(), filepath.Join(t.TempDir(), "missing"))
+	require.NoError(t, err)
+	assert.False(t, missing.changedSince(cleared), "a local file that is gone is not a change")
+}
+
+func Test_readURL(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu           sync.Mutex
+		lastModified = "Sat, 10 Jan 2026 12:00:00 GMT"
+		etag         = ""
+		content      = "#cloud-config\n"
+	)
+
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+
+		if lastModified != "" {
+			w.Header().Set("Last-Modified", lastModified)
+		}
+
+		if etag != "" {
+			w.Header().Set("ETag", etag)
+		}
+
+		http.ServeContent(w, r, "cloud-config.yaml", time.Time{}, strings.NewReader(content))
+	}))
+	t.Cleanup(source.Close)
+
+	read := func() fileAttributes {
+		t.Helper()
+
+		attrs, err := readURL(source.Client())(context.Background(), source.URL)
+		require.NoError(t, err)
+
+		return attrs
+	}
+
+	update := func(date, tag, body string) {
+		t.Helper()
+
+		mu.Lock()
+		defer mu.Unlock()
+
+		lastModified, etag, content = date, tag, body
+	}
+
+	withLastModified := read()
+	assert.Equal(t, fileAttributes{modificationDate: "2026-01-10T12:00:00Z", size: int64(len(content)), tag: ""}, withLastModified)
+
+	update("Sat, 10 Jan 2026 13:00:00 GMT", "", "#cloud-config\nhostname: updated\n")
+
+	changed := read()
+	assert.True(t, changed.changedSince(withLastModified), "a URL with Last-Modified only is compared")
+
+	update("", `"v1"`, "#cloud-config\nhostname: updated\n")
+
+	tagOnly := read()
+	assert.Equal(t, fileAttributes{modificationDate: "", size: int64(len(content)), tag: "v1"}, tagOnly)
+	assert.False(t, tagOnly.changedSince(changed), "a URL without Last-Modified is not compared")
 }
