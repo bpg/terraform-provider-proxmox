@@ -1,0 +1,1 @@
+data "proxmox_realm_sync_jobs" "all" {}
