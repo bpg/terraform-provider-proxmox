@@ -22,6 +22,11 @@ const (
 	RuleTypeNodeAffinity = "node-affinity"
 	// RuleTypeResourceAffinity is the HA rule type for resource affinity.
 	RuleTypeResourceAffinity = "resource-affinity"
+
+	// AffinityPositive is the positive affinity type, the PVE default for node-affinity rules.
+	AffinityPositive = "positive"
+	// AffinityNegative is the negative affinity type.
+	AffinityNegative = "negative"
 )
 
 // RuleModel is the model used to represent a High Availability rule.
@@ -34,7 +39,22 @@ type RuleModel struct {
 	Resources types.Set    `tfsdk:"resources"` // Set of HA resource IDs (e.g. vm:100, ct:101)
 	Nodes     types.Map    `tfsdk:"nodes"`     // Map of node names to priorities (node-affinity only)
 	Strict    types.Bool   `tfsdk:"strict"`    // Whether the node affinity is strict (node-affinity only)
-	Affinity  types.String `tfsdk:"affinity"`  // positive or negative (resource-affinity only)
+	Affinity  types.String `tfsdk:"affinity"`  // positive or negative
+}
+
+// nodeAffinityFromAPI maps the affinity of a node-affinity rule returned by the API to its Terraform value.
+// PVE treats an unset affinity as positive, so an unset or positive value read from the API keeps the
+// current value when it is null or positive, to avoid spurious plan diffs.
+func nodeAffinityFromAPI(apiValue *string, current types.String) types.String {
+	if apiValue != nil && *apiValue != AffinityPositive {
+		return types.StringPointerValue(apiValue)
+	}
+
+	if current.ValueString() == AffinityPositive {
+		return current
+	}
+
+	return types.StringNull()
 }
 
 // ImportFromAPI imports the contents of a HA rule model from the API's response data.
@@ -62,7 +82,7 @@ func (m *RuleModel) ImportFromAPI(rule harules.HARuleGetResponseData) diag.Diagn
 
 		m.Strict = attribute.BoolValueFromCustomBoolPtr(rule.Strict)
 
-		m.Affinity = types.StringNull()
+		m.Affinity = nodeAffinityFromAPI(rule.Affinity, m.Affinity)
 
 	case RuleTypeResourceAffinity:
 		m.Nodes = types.MapNull(types.Int64Type)

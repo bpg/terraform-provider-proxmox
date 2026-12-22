@@ -152,8 +152,10 @@ func (r *haruleResource) Schema(
 				Default:  booldefault.StaticBool(false),
 			},
 			"affinity": schema.StringAttribute{
-				Description: "The resource affinity type (resource-affinity only). " +
-					"`positive` keeps resources on the same node, `negative` keeps them on separate nodes.",
+				Description: "The affinity type. Required for resource-affinity rules: `positive` keeps " +
+					"resources on the same node, `negative` keeps them on separate nodes. Optional for " +
+					"node-affinity rules (PVE 9.3+): `positive` (PVE default) places resources on the given " +
+					"nodes, `negative` makes them avoid the given nodes.",
 				Optional: true,
 				Validators: []validator.String{
 					stringvalidator.OneOf("positive", "negative"),
@@ -194,12 +196,18 @@ func (r *haruleResource) ValidateConfig(
 			)
 		}
 
-		if !data.Affinity.IsNull() {
-			resp.Diagnostics.AddAttributeError(
-				path.Root("affinity"),
-				"Invalid attribute combination",
-				"The `affinity` attribute is only valid when `type` is \"resource-affinity\".",
-			)
+		// PVE disables negative node affinity rules that define node priorities.
+		if data.Affinity.ValueString() == AffinityNegative && !data.Nodes.IsUnknown() {
+			for name, priority := range data.Nodes.Elements() {
+				if !priority.IsNull() {
+					resp.Diagnostics.AddAttributeError(
+						path.Root("nodes").AtMapKey(name),
+						"Invalid attribute combination",
+						"Node priorities are not supported when `type` is \"node-affinity\" and "+
+							"`affinity` is \"negative\", set the priority to `null`.",
+					)
+				}
+			}
 		}
 
 	case RuleTypeResourceAffinity:
@@ -275,6 +283,7 @@ func (r *haruleResource) Create(ctx context.Context, req resource.CreateRequest,
 		nodesStr := r.nodesToString(data.Nodes)
 		createRequest.Nodes = &nodesStr
 		createRequest.Strict = attribute.CustomBoolPtrFromValue(data.Strict)
+		createRequest.Affinity = data.Affinity.ValueStringPointer()
 	case RuleTypeResourceAffinity:
 		createRequest.Affinity = data.Affinity.ValueStringPointer()
 	}
@@ -351,6 +360,12 @@ func (r *haruleResource) Update(ctx context.Context, req resource.UpdateRequest,
 		nodesStr := r.nodesToString(data.Nodes)
 		updateRequest.Nodes = &nodesStr
 		updateRequest.Strict = attribute.CustomBoolPtrFromValue(data.Strict)
+		updateRequest.Affinity = data.Affinity.ValueStringPointer()
+
+		// Unsetting affinity reverts the rule to the PVE default (positive).
+		if updateRequest.Affinity == nil && !state.Affinity.IsNull() {
+			deleteFields = append(deleteFields, "affinity")
+		}
 	case RuleTypeResourceAffinity:
 		updateRequest.Affinity = data.Affinity.ValueStringPointer()
 	}

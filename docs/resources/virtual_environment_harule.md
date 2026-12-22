@@ -38,6 +38,22 @@ resource "proxmox_virtual_environment_harule" "prefer_node1" {
   strict = false
 }
 
+# Node Affinity Rule (Negative): keep VMs away from the given nodes (PVE 9.3+).
+# Node priorities are not supported with negative affinity.
+resource "proxmox_virtual_environment_harule" "avoid_node3" {
+  rule      = "avoid-node3"
+  type      = "node-affinity"
+  comment   = "Never run these VMs on node3"
+  resources = ["vm:102", "vm:103"]
+  affinity  = "negative"
+
+  nodes = {
+    node3 = null
+  }
+
+  strict = true
+}
+
 # Resource Affinity Rule (Positive): keep resources together on the same node.
 resource "proxmox_virtual_environment_harule" "keep_together" {
   rule      = "db-cluster-together"
@@ -69,7 +85,7 @@ resource "proxmox_virtual_environment_harule" "keep_apart" {
 
 ### Optional
 
-- `affinity` (String) The resource affinity type (resource-affinity only). `positive` keeps resources on the same node, `negative` keeps them on separate nodes.
+- `affinity` (String) The affinity type. Required for resource-affinity rules: `positive` keeps resources on the same node, `negative` keeps them on separate nodes. Optional for node-affinity rules (PVE 9.3+): `positive` (PVE default) places resources on the given nodes, `negative` makes them avoid the given nodes.
 - `comment` (String) The comment associated with this rule.
 - `disable` (Boolean) Whether the HA rule is disabled. Defaults to `false`.
 - `nodes` (Map of Number) The member nodes for this rule (node-affinity only). They are provided as a map, where the keys are the node names and the values represent their priority: integers for known priorities or `null` for unset priorities.
