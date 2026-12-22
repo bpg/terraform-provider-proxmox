@@ -15,6 +15,22 @@ resource "proxmox_virtual_environment_harule" "prefer_node1" {
   strict = false
 }
 
+# Node Affinity Rule (Negative): keep VMs away from the given nodes (PVE 9.3+).
+# Node priorities are not supported with negative affinity.
+resource "proxmox_virtual_environment_harule" "avoid_node3" {
+  rule      = "avoid-node3"
+  type      = "node-affinity"
+  comment   = "Never run these VMs on node3"
+  resources = ["vm:102", "vm:103"]
+  affinity  = "negative"
+
+  nodes = {
+    node3 = null
+  }
+
+  strict = true
+}
+
 # Resource Affinity Rule (Positive): keep resources together on the same node.
 resource "proxmox_virtual_environment_harule" "keep_together" {
   rule      = "db-cluster-together"
