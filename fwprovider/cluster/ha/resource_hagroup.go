@@ -267,18 +267,19 @@ func (r *hagroupResource) Delete(ctx context.Context, req resource.DeleteRequest
 	}
 }
 
-// ImportState imports a HA group from the Proxmox cluster.
+// ImportState imports a HA group from the Proxmox cluster, setting only the identifier. The read that
+// follows drops a missing group, so Terraform reports "Cannot import non-existent remote object".
 func (r *hagroupResource) ImportState(
 	ctx context.Context,
 	req resource.ImportStateRequest,
 	resp *resource.ImportStateResponse,
 ) {
-	reqID := req.ID
 	data := GroupModel{
-		ID:    types.StringValue(reqID),
-		Group: types.StringValue(reqID),
+		ID:    types.StringValue(req.ID),
+		Group: types.StringValue(req.ID),
+		Nodes: types.MapNull(types.Int64Type),
 	}
-	r.readBack(ctx, &data, &resp.Diagnostics, &resp.State)
+	resp.Diagnostics.Append(resp.State.Set(ctx, data)...)
 }
 
 // readBack reads information about a created or modified HA group from the cluster then updates the response

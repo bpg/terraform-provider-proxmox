@@ -403,19 +403,21 @@ func (r *haruleResource) Delete(ctx context.Context, req resource.DeleteRequest,
 	}
 }
 
-// ImportState imports a HA rule from the Proxmox cluster.
+// ImportState imports a HA rule from the Proxmox cluster, setting only the identifier. The read that
+// follows drops a missing rule, so Terraform reports "Cannot import non-existent remote object".
 func (r *haruleResource) ImportState(
 	ctx context.Context,
 	req resource.ImportStateRequest,
 	resp *resource.ImportStateResponse,
 ) {
-	reqID := req.ID
 	data := RuleModel{
-		ID:   types.StringValue(reqID),
-		Rule: types.StringValue(reqID),
+		ID:        types.StringValue(req.ID),
+		Rule:      types.StringValue(req.ID),
+		Resources: types.SetNull(types.StringType),
+		Nodes:     types.MapNull(types.Int64Type),
 	}
 
-	r.readBack(ctx, &data, &resp.Diagnostics, &resp.State)
+	resp.Diagnostics.Append(resp.State.Set(ctx, data)...)
 }
 
 // readBack reads information about a created or modified HA rule from the cluster then updates the response
