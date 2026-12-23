@@ -17,9 +17,12 @@ import (
 	"regexp"
 	"testing"
 
+	goversion "github.com/hashicorp/go-version"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/stretchr/testify/require"
 
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/test"
+	"github.com/bpg/terraform-provider-proxmox/proxmox/version"
 )
 
 // TestAccResourceHAImportNonExistent verifies that importing an HA resource, group or rule the cluster does not
@@ -28,6 +31,12 @@ func TestAccResourceHAImportNonExistent(t *testing.T) {
 	te := test.InitEnvironment(t)
 
 	skipIfNoHA(t, te)
+
+	pveVersion, err := (&version.Client{Client: te.Client()}).Version(t.Context())
+	require.NoError(t, err)
+
+	// PVE 9 replaced HA groups with HA rules and the groups API no longer exists.
+	hasHAGroups := pveVersion.Version.LessThan(goversion.Must(goversion.NewVersion("9.0.0")))
 
 	vmID := 100000 + rand.Intn(99999)
 	groupID := fmt.Sprintf("test-missing-group-%d", vmID)
@@ -88,6 +97,10 @@ func TestAccResourceHAImportNonExistent(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.name == "hagroup" && !hasHAGroups {
+				t.Skip("HA groups were replaced by HA rules in Proxmox VE 9")
+			}
+
 			resource.Test(t, resource.TestCase{
 				ProtoV6ProviderFactories: te.AccProviders,
 				Steps: []resource.TestStep{
