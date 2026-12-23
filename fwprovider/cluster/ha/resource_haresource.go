@@ -316,18 +316,18 @@ func (r *haResourceResource) Read(
 	}
 }
 
-// ImportState imports a HA resource from the Proxmox cluster.
+// ImportState imports a HA resource from the Proxmox cluster, setting only the identifier. The read that
+// follows drops a missing resource, so Terraform reports "Cannot import non-existent remote object".
 func (r *haResourceResource) ImportState(
 	ctx context.Context,
 	req resource.ImportStateRequest,
 	resp *resource.ImportStateResponse,
 ) {
-	reqID := req.ID
 	data := ResourceModel{
-		ID:         types.StringValue(reqID),
-		ResourceID: types.StringValue(reqID),
+		ID:         types.StringValue(req.ID),
+		ResourceID: types.StringValue(req.ID),
 	}
-	r.readBack(ctx, &data, &resp.Diagnostics, &resp.State)
+	resp.Diagnostics.Append(resp.State.Set(ctx, data)...)
 }
 
 // read reads information about a HA resource from the cluster. The Terraform resource identifier must have been set
