@@ -247,7 +247,8 @@ func (r *standardRepositoryResource) Schema(
 				Description: "The handle of the APT standard repository.",
 				MarkdownDescription: "The handle of the APT standard repository. Must be `ceph-squid-enterprise` | " +
 					"`ceph-squid-no-subscription` | `ceph-squid-test` | `ceph-tentacle-enterprise` | " +
-					"`ceph-tentacle-no-subscription` | `ceph-tentacle-test` | `enterprise` | `no-subscription` | `test`.",
+					"`ceph-tentacle-no-subscription` | `ceph-tentacle-test` | `ceph-umbrella-enterprise` | " +
+					"`ceph-umbrella-no-subscription` | `ceph-umbrella-test` | `enterprise` | `no-subscription` | `test`.",
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},

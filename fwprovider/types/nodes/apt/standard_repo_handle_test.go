@@ -275,14 +275,27 @@ func TestStandardRepoHandleValueFromTerraform(t *testing.T) {
 				return val.IsUnknown()
 			},
 		},
-		"invalid Ceph APT standard repository handle": {
-			val: tftypes.NewValue(tftypes.String, "ceph-foo-enterprise"),
+		"unknown Ceph release in APT standard repository handle": {
+			val:         tftypes.NewValue(tftypes.String, "ceph-foo-enterprise"),
+			expectError: true,
+		},
+		`valid Ceph Tentacle "no subscription" APT standard repository handle`: {
+			val: tftypes.NewValue(tftypes.String, "ceph-tentacle-no-subscription"),
 			expected: func(val StandardRepoHandleValue) bool {
-				return val.kind == apitypes.StandardRepoHandleKindUnknown &&
-					!val.IsCephHandle() &&
-					!val.IsSupportedFilePath(apitypes.StandardRepoFilePathCeph, nil) &&
-					val.ComponentName(pve9Version) == "unknown" &&
-					val.ValueString() == "ceph-foo-enterprise"
+				return val.kind == apitypes.StandardRepoHandleKindNoSubscription &&
+					val.CephVersionName() == apitypes.CephVersionNameTentacle &&
+					val.IsCephHandle() &&
+					val.ComponentName(pve9Version) == "no-subscription" &&
+					val.ValueString() == "ceph-tentacle-no-subscription"
+			},
+		},
+		`valid Ceph Umbrella "enterprise" APT standard repository handle`: {
+			val: tftypes.NewValue(tftypes.String, "ceph-umbrella-enterprise"),
+			expected: func(val StandardRepoHandleValue) bool {
+				return val.kind == apitypes.StandardRepoHandleKindEnterprise &&
+					val.CephVersionName() == apitypes.CephVersionNameUmbrella &&
+					val.IsCephHandle() &&
+					val.ValueString() == "ceph-umbrella-enterprise"
 			},
 		},
 		`valid Ceph "enterprise" APT standard repository handle`: {
@@ -364,6 +377,10 @@ func TestStandardRepoHandleValueFromTerraform(t *testing.T) {
 
 				if err != nil && !test.expectError {
 					t.Fatalf("got unexpected error: %s", err)
+				}
+
+				if test.expectError {
+					return
 				}
 
 				if !test.expected(val.(StandardRepoHandleValue)) {

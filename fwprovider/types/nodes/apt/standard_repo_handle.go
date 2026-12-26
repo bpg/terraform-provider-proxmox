@@ -73,9 +73,15 @@ func (t StandardRepoHandleType) ValueFromString(_ context.Context, in basetypes.
 		// Only continue when there is at least the Ceph prefix and the major version name in the handle.
 		if len(parts) > 2 {
 			cvn, err := apitypes.ParseCephVersionName(parts[1])
-			if err == nil {
-				value.cvn = cvn
+			if err != nil {
+				var diags diag.Diagnostics
+
+				diags.AddError("Unsupported Ceph APT standard repository handle", err.Error())
+
+				return value, diags
 			}
+
+			value.cvn = cvn
 		}
 	}
 

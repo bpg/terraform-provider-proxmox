@@ -45,6 +45,17 @@ func TestStandardRepoImportFromAPIFilePath(t *testing.T) {
 			wantIndex:    types.Int64Value(0),
 		},
 		{
+			name:    "Ceph Tentacle handle matches its repository by version name",
+			version: pve9,
+			handle:  "ceph-tentacle-no-subscription",
+			data: `{"files":[{"path":"/etc/apt/sources.list.d/ceph.sources","file-type":"sources",
+				"repositories":[{"Components":["enterprise"],"Types":["deb"],"Suites":["trixie"],"URIs":["http://x/ceph-squid"]},
+				{"Components":["no-subscription"],"Types":["deb"],"Suites":["trixie"],"URIs":["http://x/ceph-tentacle"]}]}],
+				"standard-repos":[{"handle":"ceph-tentacle-no-subscription","Name":"Ceph Tentacle No-Subscription","status":1}]}`,
+			wantFilePath: types.StringValue("/etc/apt/sources.list.d/ceph.sources"),
+			wantIndex:    types.Int64Value(1),
+		},
+		{
 			name:    "PVE 8 with a repository in proxmox.sources uses the defining file",
 			version: pve8,
 			handle:  "no-subscription",
