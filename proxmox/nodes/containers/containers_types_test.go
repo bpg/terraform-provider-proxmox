@@ -230,3 +230,30 @@ func TestCustomNetworkInterface_HostManaged(t *testing.T) {
 		})
 	}
 }
+
+func TestCustomNetworkInterface_LinkDown(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{"link_down=1", "name=eth0,bridge=vmbr0,link_down=1", "bridge=vmbr0,link_down=1,name=eth0"},
+		{"link_down=0", "name=eth0,bridge=vmbr0,link_down=0", "bridge=vmbr0,link_down=0,name=eth0"},
+		{"flag absent", "name=eth0,bridge=vmbr0", "bridge=vmbr0,name=eth0"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var ni CustomNetworkInterface
+			require.NoError(t, json.Unmarshal([]byte(`"`+tc.input+`"`), &ni))
+
+			v := url.Values{}
+			require.NoError(t, ni.EncodeValues("net0", &v))
+			assert.Equal(t, tc.want, v.Get("net0"))
+		})
+	}
+}

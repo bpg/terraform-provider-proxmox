@@ -1635,7 +1635,10 @@ func containerCreateClone(ctx context.Context, d *schema.ResourceData, m any) di
 			networkInterfaceObject.Bridge = &bridge
 		}
 
-		networkInterfaceObject.Enabled = enabled
+		if !enabled {
+			networkInterfaceObject.LinkDown = types.CustomBool(true).Pointer()
+		}
+
 		networkInterfaceObject.Firewall = &firewall
 
 		if hostManagedSupported || hostManaged {
@@ -1682,12 +1685,6 @@ func containerCreateClone(ctx context.Context, d *schema.ResourceData, m any) di
 	}
 
 	updateBody.NetworkInterfaces = networkInterfaces
-
-	for key, ni := range updateBody.NetworkInterfaces {
-		if !ni.Enabled {
-			updateBody.Delete = append(updateBody.Delete, key)
-		}
-	}
 
 	for i := len(updateBody.NetworkInterfaces); i < maxNetworkInterfaces; i++ {
 		updateBody.Delete = append(updateBody.Delete, fmt.Sprintf("net%d", i))
@@ -2105,7 +2102,10 @@ func containerCreateCustom(ctx context.Context, d *schema.ResourceData, m any) d
 			networkInterfaceObject.Bridge = &bridge
 		}
 
-		networkInterfaceObject.Enabled = enabled
+		if !enabled {
+			networkInterfaceObject.LinkDown = types.CustomBool(true).Pointer()
+		}
+
 		networkInterfaceObject.Name = name
 
 		if len(initializationIPConfigIPv4Address) > ni {
@@ -2385,7 +2385,7 @@ func containerGetExistingNetworkInterface(
 	for key, nv := range containerInfo.NetworkInterfaces {
 		networkInterface := map[string]any{}
 
-		networkInterface[mkNetworkInterfaceEnabled] = true
+		networkInterface[mkNetworkInterfaceEnabled] = nv.LinkDown == nil || !bool(*nv.LinkDown)
 		networkInterface[mkNetworkInterfaceName] = nv.Name // "eth0", "eth1", etc, same as the `key`
 
 		if nv.Bridge != nil {
@@ -3486,7 +3486,7 @@ func containerRead(ctx context.Context, d *schema.ResourceData, m any) diag.Diag
 
 		networkInterface := map[string]any{}
 
-		networkInterface[mkNetworkInterfaceEnabled] = true
+		networkInterface[mkNetworkInterfaceEnabled] = nv.LinkDown == nil || !bool(*nv.LinkDown)
 		networkInterface[mkNetworkInterfaceName] = nv.Name
 
 		if nv.Bridge != nil {
@@ -4293,7 +4293,10 @@ func containerUpdate(ctx context.Context, d *schema.ResourceData, m any) (update
 				networkInterfaceObject.Bridge = &bridge
 			}
 
-			networkInterfaceObject.Enabled = enabled
+			if !enabled {
+				networkInterfaceObject.LinkDown = types.CustomBool(true).Pointer()
+			}
+
 			networkInterfaceObject.Firewall = &firewall
 
 			if hostManagedSupported || hostManaged {
@@ -4340,12 +4343,6 @@ func containerUpdate(ctx context.Context, d *schema.ResourceData, m any) (update
 		}
 
 		updateBody.NetworkInterfaces = networkInterfaces
-
-		for key, ni := range updateBody.NetworkInterfaces {
-			if !ni.Enabled {
-				updateBody.Delete = append(updateBody.Delete, key)
-			}
-		}
 
 		for i := len(updateBody.NetworkInterfaces); i < maxNetworkInterfaces; i++ {
 			updateBody.Delete = append(updateBody.Delete, fmt.Sprintf("net%d", i))

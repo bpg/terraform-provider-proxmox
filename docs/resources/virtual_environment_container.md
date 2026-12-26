@@ -322,8 +322,9 @@ The `mount_point.volume` attribute accepts three forms:
     supported).
     - `bridge` - (Optional) The name of the network bridge (defaults
         to `vmbr0`).
-    - `enabled` - (Optional) Whether to enable the network device (defaults
-        to `true`).
+    - `enabled` - (Optional) Whether the network device is connected (defaults
+        to `true`). When `false`, the device stays in the container configuration
+        but is disconnected (`link_down=1` in Proxmox VE).
     - `firewall` - (Optional) Whether this interface's firewall rules should be
         used (defaults to `false`).
     - `host_managed` - (Optional) Whether the host runs DHCP on this interface's

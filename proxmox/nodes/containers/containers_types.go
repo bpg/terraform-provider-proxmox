@@ -129,13 +129,13 @@ type CustomMountPoints map[string]*CustomMountPoint
 // CustomNetworkInterface contains the values for the "net[n]" properties.
 type CustomNetworkInterface struct {
 	Bridge      *string           `json:"bridge,omitempty"       url:"bridge,omitempty"`
-	Enabled     bool              `json:"-"                      url:"-"`
 	Firewall    *types.CustomBool `json:"firewall,omitempty"     url:"firewall,omitempty,int"`
 	HostManaged *types.CustomBool `json:"host-managed,omitempty" url:"host-managed,omitempty,int"`
 	IPv4Address *string           `json:"ip,omitempty"           url:"ip,omitempty"`
 	IPv4Gateway *string           `json:"gw,omitempty"           url:"gw,omitempty"`
 	IPv6Address *string           `json:"ip6,omitempty"          url:"ip6,omitempty"`
 	IPv6Gateway *string           `json:"gw6,omitempty"          url:"gw6,omitempty"`
+	LinkDown    *types.CustomBool `json:"link_down,omitempty"    url:"link_down,omitempty,int"`
 	MACAddress  *string           `json:"hwaddr,omitempty"       url:"hwaddr,omitempty"`
 	MTU         *int              `json:"mtu,omitempty"          url:"mtu,omitempty"`
 	Name        string            `json:"name"                   url:"name"`
@@ -628,6 +628,14 @@ func (r *CustomNetworkInterface) EncodeValues(
 		values = append(values, fmt.Sprintf("gw6=%s", *r.IPv6Gateway))
 	}
 
+	if r.LinkDown != nil {
+		if *r.LinkDown {
+			values = append(values, "link_down=1")
+		} else {
+			values = append(values, "link_down=0")
+		}
+	}
+
 	if r.MACAddress != nil {
 		values = append(values, fmt.Sprintf("hwaddr=%s", *r.MACAddress))
 	}
@@ -972,6 +980,8 @@ func (r *CustomNetworkInterface) UnmarshalJSON(b []byte) error {
 				r.IPv6Address = &v[1]
 			case "hwaddr":
 				r.MACAddress = &v[1]
+			case "link_down":
+				r.LinkDown = types.CustomBool(v[1] == "1").Pointer()
 			case "mtu":
 				if r.MTU, err = ptr.ParseIntPtr(v[1], "mtu"); err != nil {
 					return err

@@ -32,11 +32,15 @@ import (
 	"github.com/bpg/terraform-provider-proxmox/proxmox/nodes/containers"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/nodes/storage"
 	proxmoxtypes "github.com/bpg/terraform-provider-proxmox/proxmox/types"
+	"github.com/bpg/terraform-provider-proxmox/utils"
 )
 
 const (
 	accTestContainerName      = "proxmox_virtual_environment_container.test_container"
 	alpineTemplateRelativeURL = "images/system/alpine-3.22-default_20250617_amd64.tar.xz"
+	// From aplinfo.dat in pve-manager.
+	alpineTemplateSHA512 = "1900ccb1b092b5563c0430ff9d9ede63c23bf2fa4a872b8816d2b03d711c76c1" +
+		"d2ea2241796ebaa58292caee75a01e325b7a9c86f63e36d9f9425b45e0115469"
 )
 
 func getTemplateURL(t *testing.T, templateServerURL string) string {
@@ -3855,6 +3859,249 @@ func TestAccResourceContainerNetworkInterfacesAboveTen(t *testing.T) {
 	})
 }
 
+// networkInterfaceEnabledRunID marks what the `enabled` tests create, so leftovers can be traced to one run.
+//
+//nolint:gochecknoglobals
+var networkInterfaceEnabledRunID = fmt.Sprintf("%016x", rand.Uint64())
+
+// TestAccResourceContainerNetworkInterfaceEnabled covers `enabled` on create and when toggled on update.
+func TestAccResourceContainerNetworkInterfaceEnabled(t *testing.T) {
+	if utils.GetAnyStringEnv("TF_ACC") == "" {
+		t.Skip("Acceptance tests are disabled")
+	}
+
+	te := InitEnvironment(t)
+	accTestContainerID := 100000 + rand.Intn(99999)
+	hostname := "test-nic-enabled-" + networkInterfaceEnabledRunID
+	imageFileName := hostname + "-update-alpine.tar.xz"
+
+	t.Logf("run ID %s: container %d (%s), template file %s", networkInterfaceEnabledRunID, accTestContainerID, hostname, imageFileName)
+
+	testAccDownloadContainerTemplate(t, te, imageFileName)
+
+	te.AddTemplateVars(map[string]any{
+		"ImageFileName":   imageFileName,
+		"TestContainerID": accTestContainerID,
+		"Hostname":        hostname,
+	})
+
+	config := func(eth0Enabled, eth1Enabled bool) string {
+		return te.RenderConfig(fmt.Sprintf(`
+		resource "proxmox_virtual_environment_container" "test_container" {
+			node_name     = "{{.NodeName}}"
+			vm_id         = {{.TestContainerID}}
+			unprivileged  = true
+			started       = false
+			start_on_boot = false
+			disk {
+				datastore_id = "{{.ContainerDatastoreID}}"
+				size         = 1
+			}
+			memory {
+				dedicated = 16
+			}
+			initialization {
+				hostname = "{{.Hostname}}"
+			}
+			network_interface {
+				name    = "eth0"
+				enabled = %t
+			}
+			network_interface {
+				name    = "eth1"
+				enabled = %t
+			}
+			operating_system {
+				template_file_id = "local:vztmpl/{{.ImageFileName}}"
+				type             = "alpine"
+			}
+		}`, eth0Enabled, eth1Enabled))
+	}
+
+	var macAddresses [2]string
+
+	check := func(eth0Enabled, eth1Enabled bool) resource.TestCheckFunc {
+		return resource.ComposeTestCheckFunc(
+			ResourceAttributes(accTestContainerName, map[string]string{
+				"network_interface.#":         "2",
+				"network_interface.0.enabled": strconv.FormatBool(eth0Enabled),
+				"network_interface.1.enabled": strconv.FormatBool(eth1Enabled),
+			}),
+			assertContainerInterfaceLinks(te, accTestContainerID, eth0Enabled, eth1Enabled),
+			func(*terraform.State) error {
+				ctInfo, err := te.NodeClient().Container(accTestContainerID).GetContainer(t.Context())
+				require.NoError(t, err, "failed to get container")
+
+				for i := range macAddresses {
+					mac := ctInfo.NetworkInterfaces[fmt.Sprintf("net%d", i)].MACAddress
+					require.NotNil(t, mac)
+
+					if macAddresses[i] == "" {
+						macAddresses[i] = *mac
+					}
+
+					require.Equal(t, macAddresses[i], *mac, "net%d should be updated, not recreated", i)
+				}
+
+				return nil
+			},
+		)
+	}
+
+	updateInPlace := resource.ConfigPlanChecks{
+		PreApply: []plancheck.PlanCheck{
+			plancheck.ExpectResourceAction(accTestContainerName, plancheck.ResourceActionUpdate),
+		},
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		Steps: []resource.TestStep{
+			{Config: config(false, true), Check: check(false, true)},
+			{
+				Config: config(false, true),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+			},
+			{Config: config(true, true), ConfigPlanChecks: updateInPlace, Check: check(true, true)},
+			{Config: config(true, false), ConfigPlanChecks: updateInPlace, Check: check(true, false)},
+			{Config: config(false, true), ConfigPlanChecks: updateInPlace, Check: check(false, true)},
+		},
+	})
+}
+
+// TestAccResourceContainerCloneNetworkInterfaceEnabled covers clones that inherit or override disconnected interfaces.
+func TestAccResourceContainerCloneNetworkInterfaceEnabled(t *testing.T) {
+	if utils.GetAnyStringEnv("TF_ACC") == "" {
+		t.Skip("Acceptance tests are disabled")
+	}
+
+	te := InitEnvironment(t)
+	firstID := 100000 + rand.Intn(99990)
+	inheritedID, overriddenID := firstID+1, firstID+2
+	hostname := "test-nic-enabled-" + networkInterfaceEnabledRunID
+	imageFileName := hostname + "-clone-alpine.tar.xz"
+
+	t.Logf("run ID %s: containers %d (%s-template), %d (%s-inherited), %d (%s-overridden), template file %s",
+		networkInterfaceEnabledRunID, firstID, hostname, inheritedID, hostname, overriddenID, hostname, imageFileName)
+
+	testAccDownloadContainerTemplate(t, te, imageFileName)
+
+	te.AddTemplateVars(map[string]any{
+		"ImageFileName": imageFileName,
+		"TemplateID":    firstID,
+		"InheritedID":   inheritedID,
+		"OverriddenID":  overriddenID,
+		"Hostname":      hostname,
+	})
+
+	config := te.RenderConfig(`
+	resource "proxmox_virtual_environment_container" "test_container" {
+		node_name     = "{{.NodeName}}"
+		vm_id         = {{.TemplateID}}
+		template      = true
+		unprivileged  = true
+		started       = false
+		start_on_boot = false
+		disk {
+			datastore_id = "{{.ContainerDatastoreID}}"
+			size         = 1
+		}
+		memory {
+			dedicated = 16
+		}
+		initialization {
+			hostname = "{{.Hostname}}-template"
+		}
+		network_interface {
+			name = "eth0"
+		}
+		network_interface {
+			name    = "eth1"
+			enabled = false
+		}
+		operating_system {
+			template_file_id = "local:vztmpl/{{.ImageFileName}}"
+			type             = "alpine"
+		}
+	}
+	resource "proxmox_virtual_environment_container" "inherited" {
+		node_name     = "{{.NodeName}}"
+		vm_id         = {{.InheritedID}}
+		started       = false
+		start_on_boot = false
+		clone {
+			vm_id = proxmox_virtual_environment_container.test_container.id
+		}
+		initialization {
+			hostname = "{{.Hostname}}-inherited"
+		}
+	}
+	resource "proxmox_virtual_environment_container" "overridden" {
+		depends_on    = [proxmox_virtual_environment_container.inherited]
+		node_name     = "{{.NodeName}}"
+		vm_id         = {{.OverriddenID}}
+		started       = false
+		start_on_boot = false
+		clone {
+			vm_id = proxmox_virtual_environment_container.test_container.id
+		}
+		initialization {
+			hostname = "{{.Hostname}}-overridden"
+		}
+		network_interface {
+			name    = "eth0"
+			enabled = false
+		}
+		network_interface {
+			name = "eth1"
+		}
+	}`)
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				Check: resource.ComposeTestCheckFunc(
+					ResourceAttributes("proxmox_virtual_environment_container.overridden", map[string]string{
+						"network_interface.0.enabled": "false",
+						"network_interface.1.enabled": "true",
+					}),
+					assertContainerInterfaceLinks(te, firstID, true, false),
+					assertContainerInterfaceLinks(te, inheritedID, true, false),
+					assertContainerInterfaceLinks(te, overriddenID, false, true),
+				),
+			},
+			{
+				Config: config,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+			},
+		},
+	})
+}
+
+func assertContainerInterfaceLinks(te *Environment, containerID int, connected ...bool) resource.TestCheckFunc {
+	return func(*terraform.State) error {
+		ctInfo, err := te.NodeClient().Container(containerID).GetContainer(te.t.Context())
+		require.NoError(te.t, err, "failed to get container")
+		require.Len(te.t, ctInfo.NetworkInterfaces, len(connected))
+
+		for i, want := range connected {
+			key := fmt.Sprintf("net%d", i)
+			require.Contains(te.t, ctInfo.NetworkInterfaces, key)
+
+			linkDown := bool(ptr.Or(ctInfo.NetworkInterfaces[key].LinkDown, false))
+			require.Equal(te.t, !want, linkDown, "%s link_down on container %d", key, containerID)
+		}
+
+		return nil
+	}
+}
+
 // TestAccResourceContainerCPULimitWithoutCores covers a container whose configuration sets cpulimit but not cores.
 // PVE then fills cpus in the status response from cpulimit and returns it as a string, which the read must accept.
 func TestAccResourceContainerCPULimitWithoutCores(t *testing.T) {
@@ -4955,11 +5202,13 @@ func TestAccResourceContainerRemoveDiskBlock(t *testing.T) {
 func testAccDownloadContainerTemplate(t *testing.T, te *Environment, imageFileName string) {
 	t.Helper()
 	err := te.NodeStorageClient().DownloadFileByURL(context.Background(), &storage.DownloadURLPostRequestBody{
-		Content:  new("vztmpl"),
-		FileName: new(imageFileName),
-		Node:     new(te.NodeName),
-		Storage:  new(te.DatastoreID),
-		URL:      new(getTemplateURL(t, te.ContainerImagesServer)),
+		Content:           new("vztmpl"),
+		FileName:          new(imageFileName),
+		Node:              new(te.NodeName),
+		Storage:           new(te.DatastoreID),
+		URL:               new(getTemplateURL(t, te.ContainerImagesServer)),
+		Checksum:          new(alpineTemplateSHA512),
+		ChecksumAlgorithm: new("sha512"),
 	})
 	require.NoError(t, err)
 
