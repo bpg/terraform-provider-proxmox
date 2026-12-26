@@ -32,7 +32,7 @@ resource "proxmox_apt_repository" "example" {
 
 ### Required
 
-- `handle` (String) The handle of the APT standard repository. Must be `ceph-squid-enterprise` | `ceph-squid-no-subscription` | `ceph-squid-test` | `enterprise` | `no-subscription` | `test`.
+- `handle` (String) The handle of the APT standard repository. Must be `ceph-squid-enterprise` | `ceph-squid-no-subscription` | `ceph-squid-test` | `ceph-tentacle-enterprise` | `ceph-tentacle-no-subscription` | `ceph-tentacle-test` | `enterprise` | `no-subscription` | `test`.
 - `node` (String) The name of the target Proxmox VE node.
 
 ### Read-Only

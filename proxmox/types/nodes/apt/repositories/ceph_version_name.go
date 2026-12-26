@@ -34,6 +34,12 @@ var (
 	// CephVersionNameSquid is the name for the "Squid" Ceph major version.
 	CephVersionNameSquid = CephVersionName{"squid"}
 
+	// CephVersionNameTentacle is the name for the "Tentacle" Ceph major version.
+	CephVersionNameTentacle = CephVersionName{"tentacle"}
+
+	// CephVersionNameUmbrella is the name for the "Umbrella" Ceph major version.
+	CephVersionNameUmbrella = CephVersionName{"umbrella"}
+
 	// CephVersionNameUnknown is the name for an unknown Ceph major version.
 	CephVersionNameUnknown = CephVersionName{"unknown"}
 )
@@ -104,6 +110,10 @@ func ParseCephVersionName(input string) (CephVersionName, error) {
 		return CephVersionNameReef, nil
 	case CephVersionNameSquid.String():
 		return CephVersionNameSquid, nil
+	case CephVersionNameTentacle.String():
+		return CephVersionNameTentacle, nil
+	case CephVersionNameUmbrella.String():
+		return CephVersionNameUmbrella, nil
 	default:
 		return CephVersionName{}, ErrCephVersionNameIllegal(input)
 	}

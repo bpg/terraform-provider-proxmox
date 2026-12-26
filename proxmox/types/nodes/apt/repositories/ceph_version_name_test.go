@@ -13,6 +13,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestParseCephVersionNameNewReleases(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"tentacle", "umbrella"} {
+		result, err := ParseCephVersionName(name)
+		require.NoError(t, err)
+		require.Equal(t, name, result.String())
+	}
+}
+
 func TestParseCephVersionName(t *testing.T) {
 	t.Parallel()
 
