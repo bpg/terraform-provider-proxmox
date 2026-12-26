@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -177,6 +178,8 @@ func doTask(
 func (c *Client) WaitForTask(ctx context.Context, upid string, opts ...TaskWaitOption) TaskResult {
 	errStillRunning := errors.New("still running")
 
+	var lastNoResponseErr error
+
 	options := &taskWaitOptions{}
 
 	for _, opt := range opts {
@@ -197,6 +200,14 @@ func (c *Client) WaitForTask(ctx context.Context, upid string, opts ...TaskWaitO
 				if options.ignoreStatusCode != 0 && target.Code == options.ignoreStatusCode {
 					return true
 				}
+			}
+
+			// A poll that got no HTTP response (DNS failure, refused or reset connection) says nothing
+			// about the task, so poll again until the context ends.
+			if urlErr, ok := errors.AsType[*url.Error](err); ok {
+				lastNoResponseErr = urlErr
+
+				return true
 			}
 
 			return errors.Is(err, errStillRunning)
@@ -220,6 +231,11 @@ func (c *Client) WaitForTask(ctx context.Context, upid string, opts ...TaskWaitO
 		},
 	)
 	if errors.Is(err, context.DeadlineExceeded) {
+		if lastNoResponseErr != nil {
+			return TaskFailed(fmt.Errorf("timeout while waiting for task %q to complete, last status poll failed: %w",
+				upid, lastNoResponseErr))
+		}
+
 		return TaskFailed(fmt.Errorf("timeout while waiting for task %q to complete", upid))
 	}
 
