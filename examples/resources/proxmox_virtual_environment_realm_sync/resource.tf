@@ -18,7 +18,7 @@ resource "proxmox_virtual_environment_realm_sync" "example" {
   scope = "both"
 
   # Remove entries that no longer exist in LDAP
-  remove_vanished = "acl;entry;properties"
+  remove_vanished = ["acl", "entry", "properties"]
 
   # Enable new users/groups by default
   enable_new = true

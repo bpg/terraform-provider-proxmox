@@ -7,6 +7,12 @@
 package access
 
 import (
+	"context"
+	"slices"
+	"strings"
+
+	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/bpg/terraform-provider-proxmox/proxmox/access"
@@ -17,6 +23,17 @@ type realmSyncModel struct {
 	ID             types.String `tfsdk:"id"`
 	Realm          types.String `tfsdk:"realm"`
 	Scope          types.String `tfsdk:"scope"`
+	RemoveVanished types.Set    `tfsdk:"remove_vanished"`
+	EnableNew      types.Bool   `tfsdk:"enable_new"`
+	Full           types.Bool   `tfsdk:"full"`
+	Purge          types.Bool   `tfsdk:"purge"`
+	DryRun         types.Bool   `tfsdk:"dry_run"`
+}
+
+type realmSyncModelV0 struct {
+	ID             types.String `tfsdk:"id"`
+	Realm          types.String `tfsdk:"realm"`
+	Scope          types.String `tfsdk:"scope"`
 	RemoveVanished types.String `tfsdk:"remove_vanished"`
 	EnableNew      types.Bool   `tfsdk:"enable_new"`
 	Full           types.Bool   `tfsdk:"full"`
@@ -24,15 +41,26 @@ type realmSyncModel struct {
 	DryRun         types.Bool   `tfsdk:"dry_run"`
 }
 
-func (m *realmSyncModel) toSyncRequest() *access.RealmSyncRequestBody {
+func (m *realmSyncModel) toSyncRequest(ctx context.Context, diags *diag.Diagnostics) *access.RealmSyncRequestBody {
 	body := &access.RealmSyncRequestBody{}
 
 	if !m.Scope.IsNull() {
 		body.Scope = m.Scope.ValueStringPointer()
 	}
 
-	if !m.RemoveVanished.IsNull() {
-		body.RemoveVanished = m.RemoveVanished.ValueStringPointer()
+	if !m.RemoveVanished.IsNull() && !m.RemoveVanished.IsUnknown() {
+		var vals []string
+
+		diags.Append(m.RemoveVanished.ElementsAs(ctx, &vals, false)...)
+
+		if !diags.HasError() {
+			if len(vals) == 0 {
+				body.RemoveVanished = new("none")
+			} else {
+				slices.Sort(vals)
+				body.RemoveVanished = new(strings.Join(vals, ";"))
+			}
+		}
 	}
 
 	if !m.EnableNew.IsNull() {
@@ -55,4 +83,54 @@ func (m *realmSyncModel) toSyncRequest() *access.RealmSyncRequestBody {
 	}
 
 	return body
+}
+
+func parseRemoveVanishedV0(ctx context.Context, raw types.String, diags *diag.Diagnostics) types.Set {
+	if raw.IsNull() {
+		return types.SetNull(types.StringType)
+	}
+
+	if raw.IsUnknown() {
+		return types.SetUnknown(types.StringType)
+	}
+
+	trimmed := strings.TrimSpace(raw.ValueString())
+	if trimmed == "" {
+		return types.SetNull(types.StringType)
+	}
+
+	if trimmed == "none" {
+		return types.SetValueMust(types.StringType, []attr.Value{})
+	}
+
+	var parts []string
+
+	for part := range strings.SplitSeq(trimmed, ";") {
+		if token := strings.TrimSpace(part); token != "" && !slices.Contains(parts, token) {
+			parts = append(parts, token)
+		}
+	}
+
+	if len(parts) == 0 {
+		return types.SetNull(types.StringType)
+	}
+
+	// Keep unknown tokens so upgrading never locks an existing state; plan-time validation handles config.
+	setVal, d := types.SetValueFrom(ctx, types.StringType, parts)
+	diags.Append(d...)
+
+	return setVal
+}
+
+func upgradeRealmSyncStateV0(ctx context.Context, prior realmSyncModelV0, diags *diag.Diagnostics) realmSyncModel {
+	return realmSyncModel{
+		ID:             prior.ID,
+		Realm:          prior.Realm,
+		Scope:          prior.Scope,
+		RemoveVanished: parseRemoveVanishedV0(ctx, prior.RemoveVanished, diags),
+		EnableNew:      prior.EnableNew,
+		Full:           prior.Full,
+		Purge:          prior.Purge,
+		DryRun:         prior.DryRun,
+	}
 }

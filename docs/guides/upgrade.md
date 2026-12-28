@@ -37,6 +37,39 @@ This guide documents breaking changes across provider versions and the recommend
 
 -> **Tip:** Upgrade one minor version at a time when crossing multiple breaking changes. This makes it easier to isolate issues.
 
+## v0.128.0
+
+### `proxmox_realm_sync.remove_vanished` is now a set
+
+`remove_vanished` on `proxmox_realm_sync` (and the deprecated `proxmox_virtual_environment_realm_sync`) is now a set of strings instead of a semicolon-separated string. Allowed elements are `acl`, `properties`, and `entry`.
+
+- An empty set (`[]`) sends `none` to disable removal.
+- Leaving `remove_vanished` unset omits it, so Proxmox VE uses the realm's `sync_defaults_options`.
+
+Existing state is upgraded automatically, including when moving from `proxmox_virtual_environment_realm_sync` to `proxmox_realm_sync` via a `moved` block: `none` becomes `[]`, semicolon-separated strings are split into set elements, and unset values remain null.
+
+**Before:**
+
+```terraform
+resource "proxmox_realm_sync" "example" {
+  realm           = proxmox_realm_ldap.example.realm
+  scope           = "both"
+  remove_vanished = "acl;entry"
+}
+```
+
+**After:**
+
+```terraform
+resource "proxmox_realm_sync" "example" {
+  realm           = proxmox_realm_ldap.example.realm
+  scope           = "both"
+  remove_vanished = ["acl", "entry"]
+}
+```
+
+**Action required:** Replace string values for `remove_vanished` with sets of strings (for example, `"acl;entry"` to `["acl", "entry"]` and `"none"` to `[]`).
+
 ## v0.127.0
 
 ### Cluster options tag settings not in the configuration are removed
