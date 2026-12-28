@@ -38,7 +38,7 @@ resource "proxmox_realm_sync" "example" {
   scope = "both"
 
   # Remove entries that no longer exist in LDAP
-  remove_vanished = "acl;entry;properties"
+  remove_vanished = ["acl", "entry", "properties"]
 
   # Enable new users/groups by default
   enable_new = true
@@ -58,7 +58,7 @@ resource "proxmox_realm_sync" "example" {
 - `enable_new` (Boolean) Enable newly synced users.
 - `full` (Boolean, Deprecated) Perform a full sync.
 - `purge` (Boolean, Deprecated) Purge removed entries.
-- `remove_vanished` (String) How to handle vanished entries (e.g. `acl;properties;entry` or `none`).
+- `remove_vanished` (Set of String) How to handle vanished entries (`acl`, `properties`, `entry`). An empty set (`[]`) disables removal (sends `none`). When unset, Proxmox uses the realm's `sync_defaults_options`.
 - `scope` (String) Sync scope: users, groups, or both.
 
 ### Read-Only
