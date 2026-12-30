@@ -259,9 +259,9 @@ func TestRuleListOrderIsIgnored(t *testing.T) {
 
 	// PVE holds the entries in a different order than the configured set.
 	current := []rule{ruleFromAPI(&firewall.RuleGetResponseData{
-		DPort: new("8080,80, 443"), Source: new("10.0.0.0/8,192.168.0.0/16"),
-		Action: "ACCEPT",
-		Type:   "in",
+		BaseRule: firewall.BaseRule{DPort: new("8080,80, 443"), Source: new("10.0.0.0/8,192.168.0.0/16")},
+		Action:   "ACCEPT",
+		Type:     "in",
 	})}
 
 	planned := ruleModel{

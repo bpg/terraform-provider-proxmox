@@ -18,11 +18,13 @@ func TestStorageModels_ToCreateAPIRequest_EncodesBackups(t *testing.T) {
 		t.Parallel()
 
 		m := &NFSStorageModel{
-			ID:                     types.StringValue("nfs-test"),
-			Nodes:                  types.SetNull(types.StringType),
-			ContentTypes:           types.SetNull(types.StringType),
-			Disable:                types.BoolValue(false),
-			Shared:                 types.BoolValue(true),
+			modelBase: modelBase{
+				ID:           types.StringValue("nfs-test"),
+				Nodes:        types.SetNull(types.StringType),
+				ContentTypes: types.SetNull(types.StringType),
+				Disable:      types.BoolValue(false),
+				Shared:       types.BoolValue(true),
+			},
 			Server:                 types.StringValue("127.0.0.1"),
 			Export:                 types.StringValue("/export"),
 			Options:                types.StringNull(),
@@ -54,11 +56,13 @@ func TestStorageModels_ToCreateAPIRequest_EncodesBackups(t *testing.T) {
 		t.Parallel()
 
 		m := &CIFSStorageModel{
-			ID:                     types.StringValue("cifs-test"),
-			Nodes:                  types.SetNull(types.StringType),
-			ContentTypes:           types.SetNull(types.StringType),
-			Disable:                types.BoolValue(false),
-			Shared:                 types.BoolValue(true),
+			modelBase: modelBase{
+				ID:           types.StringValue("cifs-test"),
+				Nodes:        types.SetNull(types.StringType),
+				ContentTypes: types.SetNull(types.StringType),
+				Disable:      types.BoolValue(false),
+				Shared:       types.BoolValue(true),
+			},
 			Server:                 types.StringValue("127.0.0.1"),
 			Username:               types.StringValue("user"),
 			Password:               types.StringValue("pass"),
@@ -93,11 +97,13 @@ func TestStorageModels_ToCreateAPIRequest_EncodesBackups(t *testing.T) {
 		t.Parallel()
 
 		m := &PBSStorageModel{
-			ID:                       types.StringValue("pbs-test"),
-			Nodes:                    types.SetNull(types.StringType),
-			ContentTypes:             types.SetNull(types.StringType),
-			Disable:                  types.BoolValue(false),
-			Shared:                   types.BoolNull(),
+			modelBase: modelBase{
+				ID:           types.StringValue("pbs-test"),
+				Nodes:        types.SetNull(types.StringType),
+				ContentTypes: types.SetNull(types.StringType),
+				Disable:      types.BoolValue(false),
+				Shared:       types.BoolNull(),
+			},
 			Server:                   types.StringValue("127.0.0.1"),
 			Datastore:                types.StringValue("ds"),
 			Username:                 types.StringValue("user"),

@@ -45,7 +45,7 @@ type ruleModel struct {
 }
 
 func ruleObjectType() types.ObjectType {
-	listType := stringset.Type{ElemType: types.StringType}
+	listType := stringset.Type{SetType: types.SetType{ElemType: types.StringType}}
 
 	return types.ObjectType{AttrTypes: map[string]attr.Type{
 		"pos":     types.Int64Type,

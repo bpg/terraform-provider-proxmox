@@ -31,9 +31,11 @@ func TestPBSStorageModel_FromAPI_EncryptionKeyFingerprint(t *testing.T) {
 		storageID := "pbs-test"
 
 		model := &PBSStorageModel{
-			ID:                       types.StringValue(storageID),
-			Nodes:                    types.SetNull(types.StringType),
-			ContentTypes:             types.SetNull(types.StringType),
+			modelBase: modelBase{
+				ID:           types.StringValue(storageID),
+				Nodes:        types.SetNull(types.StringType),
+				ContentTypes: types.SetNull(types.StringType),
+			},
 			EncryptionKeyFingerprint: types.StringUnknown(),
 			GeneratedEncryptionKey:   types.StringUnknown(),
 		}
@@ -59,9 +61,11 @@ func TestPBSStorageModel_FromAPI_EncryptionKeyFingerprint(t *testing.T) {
 		storageID := "pbs-test"
 
 		model := &PBSStorageModel{
-			ID:                       types.StringValue(storageID),
-			Nodes:                    types.SetNull(types.StringType),
-			ContentTypes:             types.SetNull(types.StringType),
+			modelBase: modelBase{
+				ID:           types.StringValue(storageID),
+				Nodes:        types.SetNull(types.StringType),
+				ContentTypes: types.SetNull(types.StringType),
+			},
 			EncryptionKeyFingerprint: types.StringUnknown(),
 			GeneratedEncryptionKey:   types.StringUnknown(),
 		}
@@ -89,10 +93,12 @@ func TestPBSStorageModel_FromAPI_ClearsFingerprintWhenOmitted(t *testing.T) {
 	storageID := "pbs-test"
 
 	model := &PBSStorageModel{
-		ID:           types.StringValue(storageID),
-		Nodes:        types.SetNull(types.StringType),
-		ContentTypes: types.SetNull(types.StringType),
-		Fingerprint:  types.StringValue("old-fingerprint"),
+		modelBase: modelBase{
+			ID:           types.StringValue(storageID),
+			Nodes:        types.SetNull(types.StringType),
+			ContentTypes: types.SetNull(types.StringType),
+		},
+		Fingerprint: types.StringValue("old-fingerprint"),
 	}
 
 	err := model.fromAPI(ctx, &storage.DatastoreGetResponseData{

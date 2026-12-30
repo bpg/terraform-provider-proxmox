@@ -39,14 +39,16 @@ func TestFromAPI_BGP(t *testing.T) {
 
 	peers := proxmoxtypes.CustomCommaSeparatedList([]string{"10.0.0.1"})
 	data := &controllers.ControllerData{
-		ASNumber:            new(int64(65000)),
-		Nodes:               new(proxmoxtypes.CustomCommaSeparatedList([]string{"pve-01"})),
-		Peers:               &peers,
-		EBGP:                proxmoxtypes.CustomBoolPtr(new(true)),
-		EBPGMultiHop:        proxmoxtypes.CustomInt64OptionPtr(new(int64(2))),
-		Loopback:            new("lo"),
-		BgpMultiPathAsRelax: proxmoxtypes.CustomBoolPtr(new(true)),
-		Digest:              new("digest-1"),
+		Controller: controllers.Controller{
+			ASNumber:            new(int64(65000)),
+			Nodes:               new(proxmoxtypes.CustomCommaSeparatedList([]string{"pve-01"})),
+			Peers:               &peers,
+			EBGP:                proxmoxtypes.CustomBoolPtr(new(true)),
+			EBPGMultiHop:        proxmoxtypes.CustomInt64OptionPtr(new(int64(2))),
+			Loopback:            new("lo"),
+			BgpMultiPathAsRelax: proxmoxtypes.CustomBoolPtr(new(true)),
+		},
+		Digest: new("digest-1"),
 	}
 
 	m := &bgpModel{}
@@ -73,10 +75,12 @@ func TestFromAPI_BGP_PrefersPending(t *testing.T) {
 	pendingDeletedNodes := proxmoxtypes.CustomCommaSeparatedList([]string{"deleted"})
 
 	data := &controllers.ControllerData{
-		ASNumber: new(int64(65000)),
-		Nodes:    new(proxmoxtypes.CustomCommaSeparatedList([]string{"pve-01"})),
-		Peers:    &peers,
-		Digest:   new("digest-1"),
+		Controller: controllers.Controller{
+			ASNumber: new(int64(65000)),
+			Nodes:    new(proxmoxtypes.CustomCommaSeparatedList([]string{"pve-01"})),
+			Peers:    &peers,
+		},
+		Digest: new("digest-1"),
 		Pending: &controllers.Controller{
 			ASNumber:     new(int64(65100)),
 			Nodes:        &pendingDeletedNodes,
@@ -149,7 +153,9 @@ func TestFromAPI_BGP_PendingZeroMultiHopStaysAbsent(t *testing.T) {
 	t.Parallel()
 
 	data := &controllers.ControllerData{
-		ASNumber: new(int64(65000)),
+		Controller: controllers.Controller{
+			ASNumber: new(int64(65000)),
+		},
 		Pending: &controllers.Controller{
 			EBPGMultiHop: proxmoxtypes.CustomInt64OptionPtr(new(int64(0))),
 		},
@@ -167,10 +173,12 @@ func TestFromAPIForDatasource_BGP(t *testing.T) {
 	t.Parallel()
 
 	data := &controllers.ControllerData{
-		ASNumber: new(int64(65000)),
-		Nodes:    new(proxmoxtypes.CustomCommaSeparatedList([]string{"pve-01"})),
-		EBGP:     proxmoxtypes.CustomBoolPtr(new(true)),
-		Digest:   new("digest-1"),
+		Controller: controllers.Controller{
+			ASNumber: new(int64(65000)),
+			Nodes:    new(proxmoxtypes.CustomCommaSeparatedList([]string{"pve-01"})),
+			EBGP:     proxmoxtypes.CustomBoolPtr(new(true)),
+		},
+		Digest: new("digest-1"),
 	}
 
 	m := &bgpModel{}
@@ -193,7 +201,7 @@ func TestToAPI_BGP(t *testing.T) {
 	t.Parallel()
 
 	m := &bgpModel{
-		ID:             types.StringValue("ctrlB"),
+		genericModel:   genericModel{ID: types.StringValue("ctrlB")},
 		ASNumber:       types.Int64Value(65000),
 		NodeName:       types.StringValue("pve-01"),
 		EBGP:           types.BoolValue(true),

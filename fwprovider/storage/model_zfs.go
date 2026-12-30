@@ -31,9 +31,8 @@ func (m *ZFSStorageModel) GetStorageType() types.String {
 
 // toCreateAPIRequest converts the Terraform model to a Proxmox API request body.
 func (m *ZFSStorageModel) toCreateAPIRequest(ctx context.Context) (any, error) {
-	request := storage.ZFSStorageCreateRequest{
-		Type: m.GetStorageType().ValueStringPointer(),
-	}
+	request := storage.ZFSStorageCreateRequest{}
+	request.Type = m.GetStorageType().ValueStringPointer()
 
 	if err := m.populateCreateFields(ctx,
 		&request.DataStoreCommonImmutableFields,

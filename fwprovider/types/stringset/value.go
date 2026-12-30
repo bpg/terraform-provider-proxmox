@@ -31,7 +31,7 @@ type Value struct {
 // Type returns the type of the value.
 func (v Value) Type(_ context.Context) attr.Type {
 	return Type{
-		ElemType: basetypes.StringType{},
+		SetType: basetypes.SetType{ElemType: basetypes.StringType{}},
 	}
 }
 
