@@ -250,6 +250,38 @@ cloud-init applies the seed only on a VM's first boot. Changing `user_data`, `me
 
 To bootstrap with the new content, replace the VM. With `replace_triggered_by` on the VM's `id`, `-replace=<VM address>` replaces this resource too; otherwise also pass `-replace=<this resource's address>`.
 
+### Replacing VMs automatically when the content changes
+
+To replace the VM automatically whenever the seed content changes, track it in a [`terraform_data`](https://developer.hashicorp.com/terraform/language/resources/terraform-data) resource (Terraform 1.4+ or OpenTofu 1.6+) and reference it from the VM's `replace_triggered_by`:
+
+```terraform
+resource "terraform_data" "example_seed" {
+  input = sha256(file("${path.module}/cloud-init.yaml"))
+}
+
+resource "proxmox_virtual_environment_vm" "example" {
+  # ...
+
+  lifecycle {
+    replace_triggered_by = [terraform_data.example_seed]
+    ignore_changes       = [started]
+  }
+}
+
+resource "proxmox_cloudinit_bootstrap" "example" {
+  # ...
+  user_data = file("${path.module}/cloud-init.yaml")
+
+  lifecycle {
+    replace_triggered_by = [proxmox_virtual_environment_vm.example.id]
+  }
+}
+```
+
+When `cloud-init.yaml` changes, `terraform_data.example_seed` updates in place, which triggers replacement of the VM and then the bootstrap resource. Creating it doesn't replace anything, so when adding it to an existing VM, apply it once before changing the content. Hashing the content with `sha256` avoids storing raw seed data in `terraform_data` state or showing it in plan diffs.
+
+~> Any edit to the tracked content, including comments or whitespace, destroys and recreates the VM on the next apply. Keep `input` limited to static or external values (`file(...)`, variables or locals), not attributes computed from the VM itself (such as `network_device[*].mac_address`), which would create a dependency cycle.
+
 ### Keeping existing VMs when the content changes
 
 To keep existing VMs as they are and give only VMs created or replaced later the current content, ignore the content attributes:
