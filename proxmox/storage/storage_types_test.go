@@ -124,9 +124,11 @@ func TestStorageCreateRequest_QueryEncoding_Backups(t *testing.T) {
 	t.Parallel()
 
 	req := NFSStorageCreateRequest{
-		Backups: DataStoreWithBackups{
-			MaxProtectedBackups: customInt64Ptr(9),
-			KeepHourly:          new(24),
+		NFSStorageMutableFields: NFSStorageMutableFields{
+			Backups: DataStoreWithBackups{
+				MaxProtectedBackups: customInt64Ptr(9),
+				KeepHourly:          new(24),
+			},
 		},
 	}
 
@@ -144,7 +146,11 @@ func TestStorageCreateRequest_QueryEncoding_Shared(t *testing.T) {
 	shared := true
 
 	req := LVMStorageCreateRequest{
-		Shared: types.CustomBoolPtr(&shared),
+		LVMStorageMutableFields: LVMStorageMutableFields{
+			DataStoreCommonMutableFields: DataStoreCommonMutableFields{
+				Shared: types.CustomBoolPtr(&shared),
+			},
+		},
 	}
 
 	values, err := query.Values(req)

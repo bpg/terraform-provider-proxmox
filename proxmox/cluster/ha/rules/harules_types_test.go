@@ -33,10 +33,9 @@ func TestHARuleCreateRequestBody_QueryEncoding_Bools(t *testing.T) {
 	t.Run("set bools are encoded as 0/1", func(t *testing.T) {
 		t.Parallel()
 
-		body := HARuleCreateRequestBody{
-			Disable: new(types.CustomBool(false)),
-			Strict:  new(types.CustomBool(true)),
-		}
+		body := HARuleCreateRequestBody{}
+		body.Disable = new(types.CustomBool(false))
+		body.Strict = new(types.CustomBool(true))
 
 		values, err := query.Values(body)
 		require.NoError(t, err)

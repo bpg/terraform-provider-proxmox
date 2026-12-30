@@ -4825,7 +4825,7 @@ func suspendContainerHA(
 
 	setState := func(ctx context.Context, state types.HAResourceState) error {
 		return haClient.Update(ctx, haResourceID, &haresources.HAResourceUpdateRequestBody{
-			State: state,
+			HAResourceDataBase: haresources.HAResourceDataBase{State: state},
 		})
 	}
 

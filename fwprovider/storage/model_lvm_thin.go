@@ -29,9 +29,8 @@ func (m *LVMThinStorageModel) GetStorageType() types.String {
 
 // toCreateAPIRequest converts the Terraform model to a Proxmox API request body.
 func (m *LVMThinStorageModel) toCreateAPIRequest(ctx context.Context) (any, error) {
-	request := storage.LVMThinStorageCreateRequest{
-		Type: m.GetStorageType().ValueStringPointer(),
-	}
+	request := storage.LVMThinStorageCreateRequest{}
+	request.Type = m.GetStorageType().ValueStringPointer()
 
 	if err := m.populateCreateFields(ctx, &request.DataStoreCommonImmutableFields, &request.DataStoreCommonMutableFields); err != nil {
 		return nil, err

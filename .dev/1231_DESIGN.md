@@ -647,7 +647,7 @@ decision, not more research.
 
 - Proxmox VE minimum version == whatever SDK resource supports today
   (confirmed in PR #1 audit)
-- Go 1.27+ (already in use)
+- Go 1.26+ (already in use)
 - Plugin Framework: current `go.mod` version; no upgrades planned
 - mitmproxy for `/bpg:debug-api` verification (standard practice)
 

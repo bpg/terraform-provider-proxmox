@@ -33,10 +33,9 @@ func TestHAGroupCreateRequestBody_QueryEncoding_Bools(t *testing.T) {
 	t.Run("set bools are encoded as 0/1", func(t *testing.T) {
 		t.Parallel()
 
-		body := HAGroupCreateRequestBody{
-			NoFailback: new(types.CustomBool(true)),
-			Restricted: new(types.CustomBool(false)),
-		}
+		body := HAGroupCreateRequestBody{}
+		body.NoFailback = new(types.CustomBool(true))
+		body.Restricted = new(types.CustomBool(false))
 
 		values, err := query.Values(body)
 		require.NoError(t, err)

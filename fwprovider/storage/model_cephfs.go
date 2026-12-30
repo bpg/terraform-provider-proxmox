@@ -34,9 +34,8 @@ func (m *CephFSStorageModel) GetStorageType() types.String {
 
 // toCreateAPIRequest converts the Terraform model to a Proxmox API request body.
 func (m *CephFSStorageModel) toCreateAPIRequest(ctx context.Context) (any, error) {
-	request := storage.CephFSStorageCreateRequest{
-		Type: m.GetStorageType().ValueStringPointer(),
-	}
+	request := storage.CephFSStorageCreateRequest{}
+	request.Type = m.GetStorageType().ValueStringPointer()
 
 	if err := m.populateCreateFields(ctx,
 		&request.DataStoreCommonImmutableFields,
