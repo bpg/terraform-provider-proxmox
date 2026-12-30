@@ -32,6 +32,6 @@ type HTTPError struct {
 	Message string
 }
 
-func (err HTTPError) Error() string {
+func (err *HTTPError) Error() string {
 	return fmt.Sprintf("received an HTTP %d response - Reason: %s", err.Code, err.Message)
 }
