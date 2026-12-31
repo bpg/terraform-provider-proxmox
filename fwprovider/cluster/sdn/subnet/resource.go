@@ -20,6 +20,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/attribute"
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/config"
@@ -145,7 +146,12 @@ func (r *Resource) Create(ctx context.Context, req resource.CreateRequest, resp 
 	}
 
 	client := r.client.SDNVnets(plan.VNet.ValueString()).Subnets()
-	subnet := plan.toAPI()
+	subnet := plan.toAPI(ctx, &resp.Diagnostics)
+
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	// this is a special case for subnet creation, use the CIDR as the ID
 	// after creation, the ID will be set to the canonical ID
 	subnet.ID = plan.CIDR.ValueString()
@@ -229,12 +235,13 @@ func (r *Resource) Update(ctx context.Context, req resource.UpdateRequest, resp 
 	attribute.CheckDelete(plan.DnsZonePrefix, state.DnsZonePrefix, &toDelete, "dnszoneprefix")
 	attribute.CheckDelete(plan.Gateway, state.Gateway, &toDelete, "gateway")
 	attribute.CheckDelete(plan.SNAT, state.SNAT, &toDelete, "snat")
+	attribute.CheckDelete(plan.DhcpRange, state.DhcpRange, &toDelete, "dhcp-range")
 
-	if plan.DhcpRange == nil && state.DhcpRange != nil {
-		toDelete = append(toDelete, "dhcp-range")
+	reqData := plan.toAPI(ctx, &resp.Diagnostics)
+
+	if resp.Diagnostics.HasError() {
+		return
 	}
-
-	reqData := plan.toAPI()
 
 	client := r.client.SDNVnets(plan.VNet.ValueString()).Subnets()
 
@@ -392,8 +399,15 @@ func (r *Resource) ValidateConfig(ctx context.Context, req resource.ValidateConf
 
 	checkIPInCIDR("gateway", cfg.Gateway.StringValue)
 
-	if cfg.DhcpRange != nil {
-		r := cfg.DhcpRange
+	if attribute.IsDefined(cfg.DhcpRange) {
+		var r dhcpRangeModel
+
+		resp.Diagnostics.Append(cfg.DhcpRange.As(ctx, &r, basetypes.ObjectAsOptions{})...)
+
+		if resp.Diagnostics.HasError() {
+			return
+		}
+
 		if !r.StartAddress.IsNull() && !r.StartAddress.IsUnknown() {
 			ip := net.ParseIP(r.StartAddress.ValueString())
 			if !ipnet.Contains(ip) {

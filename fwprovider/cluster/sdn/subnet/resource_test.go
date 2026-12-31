@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-testing/config"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
@@ -1325,5 +1326,146 @@ func TestAccResourceSDNSubnetValidation(t *testing.T) {
 				},
 			})
 		})
+	}
+}
+
+func TestAccResourceSDNSubnetDHCPRangeVariable(t *testing.T) {
+	te := test.InitEnvironment(t)
+
+	cfg := te.RenderConfig(`
+	variable "dhcp_range" {
+		type = object({
+			start_address = string
+			end_address   = string
+		})
+		default = null
+	}
+
+	resource "proxmox_sdn_zone_simple" "dhcp_var_zone" {
+		id    = "dhcpvarz"
+		nodes = ["{{.NodeName}}"]
+		depends_on = [
+			proxmox_sdn_applier.finalizer
+		]
+	}
+
+	resource "proxmox_sdn_vnet" "dhcp_var_vnet" {
+		id   = "dhcpvarv"
+		zone = proxmox_sdn_zone_simple.dhcp_var_zone.id
+	}
+
+	resource "proxmox_sdn_subnet" "dhcp_var_subnet" {
+		cidr       = "172.41.0.0/24"
+		vnet       = proxmox_sdn_vnet.dhcp_var_vnet.id
+		gateway    = "172.41.0.1"
+		dhcp_range = var.dhcp_range
+	}
+
+	resource "proxmox_sdn_applier" "dhcp_var_applier" {
+		depends_on = [
+			proxmox_sdn_subnet.dhcp_var_subnet
+		]
+	}
+
+	resource "proxmox_sdn_applier" "finalizer" {}`)
+
+	noRange := test.NoResourceAttributesSet("proxmox_sdn_subnet.dhcp_var_subnet", []string{
+		"dhcp_range.start_address",
+		"dhcp_range.end_address",
+	})
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: cfg,
+				Check:  noRange,
+			},
+			{
+				Config:          cfg,
+				ConfigVariables: dhcpRangeVariable("172.41.0.10", "172.41.0.50"),
+				Check: test.ResourceAttributes("proxmox_sdn_subnet.dhcp_var_subnet", map[string]string{
+					"dhcp_range.start_address": "172.41.0.10",
+					"dhcp_range.end_address":   "172.41.0.50",
+				}),
+			},
+			{
+				Config: cfg,
+				Check:  noRange,
+			},
+		},
+	})
+}
+
+func TestUnitResourceSDNSubnet_DHCPRangeVariable(t *testing.T) {
+	t.Parallel()
+
+	te := test.InitEnvironment(t)
+
+	tests := []struct {
+		name      string
+		variables config.Variables
+		error     string
+	}{
+		{"null", nil, ""},
+		{"valid range", dhcpRangeVariable("10.10.1.10", "10.10.1.50"), ""},
+		{
+			"start address outside subnet",
+			dhcpRangeVariable("10.10.0.10", "10.10.1.50"),
+			`Start address 10\.10\.0\.10 must be within the subnet`,
+		},
+		{
+			"end address outside subnet",
+			dhcpRangeVariable("10.10.1.10", "10.10.2.50"),
+			`End address 10\.10\.2\.50 must be within the subnet`,
+		},
+		{
+			"start address after end address",
+			dhcpRangeVariable("10.10.1.50", "10.10.1.10"),
+			`Start address 10\.10\.1\.50 must be less than or equal to end address`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			step := resource.TestStep{
+				Config: te.RenderConfig(`
+				variable "dhcp_range" {
+					type = object({
+						start_address = string
+						end_address   = string
+					})
+					default = null
+				}
+
+				resource "proxmox_sdn_subnet" "dhcp_var_subnet" {
+					cidr       = "10.10.1.0/24"
+					vnet       = "dhcpvarv"
+					gateway    = "10.10.1.1"
+					dhcp_range = var.dhcp_range
+				}`),
+				ConfigVariables:    tt.variables,
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: tt.error == "",
+			}
+
+			if tt.error != "" {
+				step.ExpectError = regexp.MustCompile(tt.error)
+			}
+
+			resource.UnitTest(t, resource.TestCase{
+				ProtoV6ProviderFactories: te.AccProviders,
+				Steps:                    []resource.TestStep{step},
+			})
+		})
+	}
+}
+
+func dhcpRangeVariable(start, end string) config.Variables {
+	return config.Variables{
+		"dhcp_range": config.ObjectVariable(map[string]config.Variable{
+			"start_address": config.StringVariable(start),
+			"end_address":   config.StringVariable(end),
+		}),
 	}
 }
