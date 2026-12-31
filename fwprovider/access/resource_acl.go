@@ -11,18 +11,19 @@ import (
 	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/attribute"
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/config"
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/migration"
 	"github.com/bpg/terraform-provider-proxmox/proxmox"
-	"github.com/bpg/terraform-provider-proxmox/proxmox/helpers/ptr"
 	proxmoxtypes "github.com/bpg/terraform-provider-proxmox/proxmox/types"
 )
 
@@ -139,7 +140,7 @@ func (r *aclResource) Create(ctx context.Context, req resource.CreateRequest, re
 
 	acls, err := r.client.Access().GetACL(ctx)
 	if err != nil {
-		resp.Diagnostics.AddError(fmt.Sprintf("Unable to Create ACL %q", plan.generateID().ValueString()), apiCallFailed+err.Error())
+		resp.Diagnostics.AddError(fmt.Sprintf("Unable to Create ACL %q", plan.generateID().ValueString()), err.Error())
 		return
 	}
 
@@ -148,23 +149,55 @@ func (r *aclResource) Create(ctx context.Context, req resource.CreateRequest, re
 			fmt.Sprintf("Unable to Create ACL %q", plan.generateID().ValueString()),
 			fmt.Sprintf("An ACL granting role %q on path %q to %q already exists. "+
 				"Import it with the ID %q to manage it with Terraform.",
-				plan.RoleID, plan.Path, plan.entityID(), plan.generateID().ValueString()),
+				plan.RoleID.ValueString(), plan.Path.ValueString(), plan.entityID(), plan.generateID().ValueString()),
 		)
 
 		return
 	}
 
-	body := plan.intoUpdateBody()
+	body := plan.toAPI()
 
 	err = r.client.Access().UpdateACL(ctx, body)
 	if err != nil {
-		resp.Diagnostics.AddError("Unable to create ACL", apiCallFailed+err.Error())
+		resp.Diagnostics.AddError(fmt.Sprintf("Unable to Create ACL %q", plan.generateID().ValueString()), err.Error())
 		return
 	}
 
-	plan.ID = plan.generateID()
+	r.readBack(ctx, &plan, "After Creation", &resp.Diagnostics, &resp.State)
+}
 
-	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+// readBack finds the ACL matching the plan in the API and saves it to the state.
+func (r *aclResource) readBack(
+	ctx context.Context,
+	plan *aclResourceModel,
+	phase string,
+	diags *diag.Diagnostics,
+	state *tfsdk.State,
+) {
+	summary := fmt.Sprintf("Unable to Read ACL %q %s", plan.generateID().ValueString(), phase)
+
+	acls, err := r.client.Access().GetACL(ctx)
+	if err != nil {
+		diags.AddError(summary, err.Error())
+		return
+	}
+
+	acl := plan.findIn(acls)
+	if acl == nil {
+		diags.AddError(
+			summary,
+			fmt.Sprintf("The API accepted the change, but the access control list has no entry granting role %q on path %q to %q. "+
+				"Proxmox VE normalizes paths: check that the path starts with a slash and has no repeated or trailing slashes.",
+				plan.RoleID.ValueString(), plan.Path.ValueString(), plan.entityID()),
+		)
+
+		return
+	}
+
+	readModel := &aclResourceModel{}
+	readModel.fromAPI(acl)
+
+	diags.Append(state.Set(ctx, readModel)...)
 }
 
 func (r *aclResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -178,14 +211,15 @@ func (r *aclResource) Read(ctx context.Context, req resource.ReadRequest, resp *
 
 	acls, err := r.client.Access().GetACL(ctx)
 	if err != nil {
-		resp.Diagnostics.AddError("Unable to read ACL", apiCallFailed+err.Error())
+		resp.Diagnostics.AddError(fmt.Sprintf("Unable to Read ACL %q", state.ID.ValueString()), err.Error())
 		return
 	}
 
 	if acl := state.findIn(acls); acl != nil {
-		state.Propagate = ptr.Or(acl.Propagate.PointerBool(), true)
+		readModel := &aclResourceModel{}
+		readModel.fromAPI(acl)
 
-		resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+		resp.Diagnostics.Append(resp.State.Set(ctx, readModel)...)
 
 		return
 	}
@@ -206,24 +240,24 @@ func (r *aclResource) Update(ctx context.Context, req resource.UpdateRequest, re
 		return
 	}
 
-	stateBody := state.intoUpdateBody()
+	stateBody := state.toAPI()
 	stateBody.Delete = proxmoxtypes.CustomBool(true).Pointer()
 
 	err := r.client.Access().UpdateACL(ctx, stateBody)
 	if err != nil {
-		resp.Diagnostics.AddError("Unable to delete old ACL", apiCallFailed+err.Error())
+		resp.Diagnostics.AddError(fmt.Sprintf("Unable to Update ACL %q", state.ID.ValueString()), err.Error())
 		return
 	}
 
-	planBody := plan.intoUpdateBody()
+	planBody := plan.toAPI()
 
 	err = r.client.Access().UpdateACL(ctx, planBody)
 	if err != nil {
-		resp.Diagnostics.AddError("Unable to create ACL", apiCallFailed+err.Error())
+		resp.Diagnostics.AddError(fmt.Sprintf("Unable to Update ACL %q", state.ID.ValueString()), err.Error())
 		return
 	}
 
-	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+	r.readBack(ctx, &plan, "After Update", &resp.Diagnostics, &resp.State)
 }
 
 func (r *aclResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -235,12 +269,12 @@ func (r *aclResource) Delete(ctx context.Context, req resource.DeleteRequest, re
 		return
 	}
 
-	stateBody := state.intoUpdateBody()
+	stateBody := state.toAPI()
 	stateBody.Delete = proxmoxtypes.CustomBool(true).Pointer()
 
 	err := r.client.Access().UpdateACL(ctx, stateBody)
 	if err != nil {
-		resp.Diagnostics.AddError("Unable to delete old ACL", apiCallFailed+err.Error())
+		resp.Diagnostics.AddError(fmt.Sprintf("Unable to Delete ACL %q", state.ID.ValueString()), err.Error())
 		return
 	}
 }
@@ -252,14 +286,12 @@ func (r *aclResource) ImportState(
 ) {
 	model, err := parseACLResourceModelFromID(req.ID)
 	if err != nil {
-		resp.Diagnostics.AddError("Unable to import ACL", "failed to parse ID: "+err.Error())
+		resp.Diagnostics.AddError(fmt.Sprintf("Unable to Import ACL %q", req.ID), err.Error())
 		return
 	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, model)...)
 }
-
-const apiCallFailed = "API call failed: "
 
 // Short-name alias: proxmox_acl.
 

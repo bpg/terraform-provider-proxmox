@@ -12,17 +12,18 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
+	"github.com/bpg/terraform-provider-proxmox/fwprovider/attribute"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/access"
-	proxmoxtypes "github.com/bpg/terraform-provider-proxmox/proxmox/types"
+	"github.com/bpg/terraform-provider-proxmox/proxmox/helpers/ptr"
 )
 
 type aclResourceModel struct {
 	ID types.String `tfsdk:"id"`
 
 	GroupID   types.String `tfsdk:"group_id"`
-	Path      string       `tfsdk:"path"`
-	Propagate bool         `tfsdk:"propagate"`
-	RoleID    string       `tfsdk:"role_id"`
+	Path      types.String `tfsdk:"path"`
+	Propagate types.Bool   `tfsdk:"propagate"`
+	RoleID    types.String `tfsdk:"role_id"`
 	TokenID   types.String `tfsdk:"token_id"`
 	UserID    types.String `tfsdk:"user_id"`
 }
@@ -34,7 +35,7 @@ func (r *aclResourceModel) entityID() string {
 }
 
 func (r *aclResourceModel) generateID() types.String {
-	return types.StringValue(r.Path + "?" + r.entityID() + "?" + r.RoleID)
+	return types.StringValue(r.Path.ValueString() + "?" + r.entityID() + "?" + r.RoleID.ValueString())
 }
 
 // findIn returns the entry of acls that matches the path, role and group, user or token of the model.
@@ -55,7 +56,7 @@ func (r *aclResourceModel) findIn(acls []access.ACLGetResponseData) *access.ACLG
 			continue
 		}
 
-		if acl.UserOrGroupID == entityID.ValueString() && acl.Path == r.Path && acl.RoleID == r.RoleID {
+		if acl.UserOrGroupID == entityID.ValueString() && acl.Path == r.Path.ValueString() && acl.RoleID == r.RoleID.ValueString() {
 			return acl
 		}
 	}
@@ -69,16 +70,14 @@ func parseACLResourceModelFromID(id string) (*aclResourceModel, error) {
 		return nil, fmt.Errorf("invalid ACL resource ID format %#v, expected %v", id, aclIDFormat)
 	}
 
-	path := parts[0]
 	entityID := parts[1]
-	roleID := parts[2]
 
 	model := &aclResourceModel{
 		ID:        types.StringValue(id),
 		GroupID:   types.StringNull(),
-		Path:      path,
-		Propagate: false,
-		RoleID:    roleID,
+		Path:      types.StringValue(parts[0]),
+		Propagate: types.BoolNull(),
+		RoleID:    types.StringValue(parts[2]),
 		TokenID:   types.StringNull(),
 		UserID:    types.StringNull(),
 	}
@@ -95,27 +94,44 @@ func parseACLResourceModelFromID(id string) (*aclResourceModel, error) {
 	return model, nil
 }
 
-func (r *aclResourceModel) intoUpdateBody() *access.ACLUpdateRequestBody {
+func (r *aclResourceModel) toAPI() *access.ACLUpdateRequestBody {
 	body := &access.ACLUpdateRequestBody{
-		Groups:    nil,
-		Path:      r.Path,
-		Propagate: proxmoxtypes.CustomBool(r.Propagate).Pointer(),
-		Roles:     []string{r.RoleID},
-		Tokens:    nil,
-		Users:     nil,
+		Path:      r.Path.ValueString(),
+		Propagate: attribute.CustomBoolPtrFromValue(r.Propagate),
+		Roles:     []string{r.RoleID.ValueString()},
 	}
 
-	if !r.GroupID.IsNull() {
+	if attribute.IsDefined(r.GroupID) {
 		body.Groups = []string{r.GroupID.ValueString()}
 	}
 
-	if !r.TokenID.IsNull() {
+	if attribute.IsDefined(r.TokenID) {
 		body.Tokens = []string{r.TokenID.ValueString()}
 	}
 
-	if !r.UserID.IsNull() {
+	if attribute.IsDefined(r.UserID) {
 		body.Users = []string{r.UserID.ValueString()}
 	}
 
 	return body
+}
+
+func (r *aclResourceModel) fromAPI(acl *access.ACLGetResponseData) {
+	r.GroupID = types.StringNull()
+	r.TokenID = types.StringNull()
+	r.UserID = types.StringNull()
+
+	switch acl.Type {
+	case "group":
+		r.GroupID = types.StringValue(acl.UserOrGroupID)
+	case "token":
+		r.TokenID = types.StringValue(acl.UserOrGroupID)
+	case "user":
+		r.UserID = types.StringValue(acl.UserOrGroupID)
+	}
+
+	r.Path = types.StringValue(acl.Path)
+	r.Propagate = types.BoolValue(ptr.Or(acl.Propagate.PointerBool(), true))
+	r.RoleID = types.StringValue(acl.RoleID)
+	r.ID = r.generateID()
 }

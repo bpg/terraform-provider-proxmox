@@ -316,7 +316,7 @@ Rules for model structs:
 
 - Every field gets a `tfsdk` tag matching the schema attribute name.
 - Use `types.String`, `types.Bool`, `types.Int64` -- never raw Go types for optional fields.
-- Required fields that are never null can use plain Go types (see ACL model for this pattern).
+- Required fields that are never null can use plain Go types.
 
 ### toAPI Method
 
