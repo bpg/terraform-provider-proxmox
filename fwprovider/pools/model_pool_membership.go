@@ -9,6 +9,7 @@ package pools
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -20,13 +21,14 @@ type MembershipType = string
 var ErrInvalidMembershipType = errors.New("invalid pool membership type")
 
 const (
+	MembershipTypeNetwork MembershipType = "network"
 	MembershipTypeVm      MembershipType = "vm"
 	MembershipTypeStorage MembershipType = "storage"
 )
 
 func NewMembershipType(raw string) (MembershipType, error) {
 	switch raw {
-	case MembershipTypeVm,
+	case MembershipTypeNetwork, MembershipTypeVm,
 		MembershipTypeStorage:
 		return raw, nil
 	default:
@@ -37,10 +39,20 @@ func NewMembershipType(raw string) (MembershipType, error) {
 type poolMembershipModel struct {
 	ID        types.String `tfsdk:"id"`
 	VmID      types.Int64  `tfsdk:"vm_id"`
+	NetworkID types.String `tfsdk:"network_id"`
 	StorageID types.String `tfsdk:"storage_id"`
 	PoolID    types.String `tfsdk:"pool_id"`
 	Type      types.String `tfsdk:"type"`
 }
+
+const networkKeyFormat = "use vnet/<zone>/<vnet>, optionally followed by /<VLAN tag (1-4094)> or /*"
+
+const sdnIDPattern = `[A-Za-z][A-Za-z0-9]{1,7}`
+
+// Match canonical VLAN tags 1-4094, or a wildcard.
+const vlanTagPattern = `[1-9][0-9]{0,2}|[1-3][0-9]{3}|40[0-8][0-9]|409[0-4]|\*`
+
+var networkKeyPattern = regexp.MustCompile(`^vnet/` + sdnIDPattern + `/` + sdnIDPattern + `(/(` + vlanTagPattern + `))?$`)
 
 const poolMembershipIDFormat = "{pool_id}/{type}/{member_id}"
 
@@ -51,6 +63,8 @@ func (p poolMembershipModel) deduceMembershipType() (MembershipType, error) {
 	switch {
 	case !p.VmID.IsNull():
 		membershipType = MembershipTypeVm
+	case !p.NetworkID.IsNull():
+		membershipType = MembershipTypeNetwork
 	case !p.StorageID.IsNull():
 		membershipType = MembershipTypeStorage
 	default:
@@ -66,6 +80,8 @@ func (p poolMembershipModel) generateID() (types.String, error) {
 	switch p.Type.ValueString() {
 	case MembershipTypeVm:
 		memberID = strconv.FormatInt(p.VmID.ValueInt64(), 10)
+	case MembershipTypeNetwork:
+		memberID = p.NetworkID.ValueString()
 	case MembershipTypeStorage:
 		memberID = p.StorageID.ValueString()
 	default:
@@ -103,6 +119,12 @@ func createMembershipModelFromID(id string) (*poolMembershipModel, error) {
 
 		model.VmID = types.Int64Value(vmID)
 
+	case MembershipTypeNetwork:
+		if !networkKeyPattern.MatchString(memberRawID) {
+			return nil, fmt.Errorf("invalid network_id %q: %s", memberRawID, networkKeyFormat)
+		}
+
+		model.NetworkID = types.StringValue(memberRawID)
 	case MembershipTypeStorage:
 		model.StorageID = types.StringValue(memberRawID)
 	}
@@ -111,9 +133,9 @@ func createMembershipModelFromID(id string) (*poolMembershipModel, error) {
 }
 
 func parseMembershipResourceID(id string) (string, string, string, error) {
-	parts := strings.Split(id, "/")
+	parts := strings.SplitN(id, "/", 3)
 
-	if len(parts) != 3 {
+	if len(parts) != 3 || (parts[1] != MembershipTypeNetwork && strings.Contains(parts[2], "/")) {
 		return "", "", "", fmt.Errorf("invalid pool membership ID format %#v, expected: %s", id, poolMembershipIDFormat)
 	}
 

@@ -27,6 +27,20 @@ func TestParsePoolMembershipID(t *testing.T) {
 	}{
 		{"correct vm id", "test-pool/vm/102", "test-pool", "vm", 102, false},
 		{"correct storage id", "test-pool/storage/local-lvm", "test-pool", "storage", "local-lvm", false},
+		{"vnet/rns001/rns001a", "test-pool/network/vnet/rns001/rns001a", "test-pool", "network", "vnet/rns001/rns001a", false},
+		{"vnet/rns001/rns001a/1", "test-pool/network/vnet/rns001/rns001a/1", "test-pool", "network", "vnet/rns001/rns001a/1", false},
+		{"vnet/rns001/rns001a/42", "test-pool/network/vnet/rns001/rns001a/42", "test-pool", "network", "vnet/rns001/rns001a/42", false},
+		{"vnet/rns001/rns001a/4094", "test-pool/network/vnet/rns001/rns001a/4094", "test-pool", "network", "vnet/rns001/rns001a/4094", false},
+		{"vnet/rns001/rns001a/*", "test-pool/network/vnet/rns001/rns001a/*", "test-pool", "network", "vnet/rns001/rns001a/*", false},
+		{"network/vnet/rns001/rns001a/0", "test-pool/network/vnet/rns001/rns001a/0", "", "", nil, true},
+		{"network/vnet/rns001/rns001a/4095", "test-pool/network/vnet/rns001/rns001a/4095", "", "", nil, true},
+		{"network/vnet/rns001/rns001a/no", "test-pool/network/vnet/rns001/rns001a/no", "", "", nil, true},
+		{"network/vnet/rns001/rns001a/42/43", "test-pool/network/vnet/rns001/rns001a/42/43", "", "", nil, true},
+		{"network/vnet/rns001/rns001a/42,vnet/zz/vv/43", "test-pool/network/vnet/rns001/rns001a/42,vnet/zz/vv/43", "", "", nil, true},
+		{"network/vnet/rns001/rns001a/", "test-pool/network/vnet/rns001/rns001a/", "", "", nil, true},
+		{"network/vnet/zz/vv,vnet/zz/ww", "test-pool/network/vnet/zz/vv,vnet/zz/ww", "", "", nil, true},
+		{"storage/local/extra", "test-pool/storage/local/extra", "", "", nil, true},
+		{"vm/102/extra", "test-pool/vm/102/extra", "", "", nil, true},
 		{"wrong vm id format", "test-pool/vm/asdlasd", "", "", 0, true},
 		{"missing pool id", "vm/102", "", "", 0, true},
 		{"wrong id format", "test-pool/lxc/102/hello", "", "", 0, true},
@@ -46,13 +60,25 @@ func TestParsePoolMembershipID(t *testing.T) {
 				assert.Equal(t, tt.expectedType, model.Type.ValueString())
 
 				var value any
-				if model.VmID.IsNull() {
+
+				switch tt.expectedType {
+				case MembershipTypeNetwork:
+					value = model.NetworkID.ValueString()
+				case MembershipTypeStorage:
 					value = model.StorageID.ValueString()
-				} else {
+				case MembershipTypeVm:
 					value = model.VmID.ValueInt64()
 				}
 
 				assert.EqualValues(t, tt.expectedResourceID, value)
+
+				memberType, err := model.deduceMembershipType()
+				require.NoError(t, err)
+				assert.Equal(t, tt.expectedType, memberType)
+
+				id, err := model.generateID()
+				require.NoError(t, err)
+				assert.Equal(t, tt.id, id.ValueString())
 			}
 		})
 	}

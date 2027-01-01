@@ -17,3 +17,8 @@ resource "proxmox_pool_membership" "storage_membership" {
   pool_id    = proxmox_virtual_environment_pool.test_pool.id
   storage_id = "local-lvm"
 }
+
+resource "proxmox_pool_membership" "network_membership" {
+  pool_id    = proxmox_virtual_environment_pool.test_pool.id
+  network_id = "vnet/rns001/rns001a/42"
+}

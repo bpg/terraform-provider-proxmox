@@ -28,6 +28,7 @@ import (
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/test"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/nodes/storage"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/pools"
+	proxmoxtypes "github.com/bpg/terraform-provider-proxmox/proxmox/types"
 )
 
 func TestAccPoolMembershipContainer(t *testing.T) {
@@ -536,6 +537,10 @@ func checkPoolContainsMember(ctx context.Context, client *pools.Client, poolID, 
 
 	for _, member := range pool.Members {
 		switch memberType {
+		case "network":
+			if member.Type == memberType && member.ID == "network/"+memberID {
+				return true, nil
+			}
 		case "lxc", "qemu":
 			if member.VMID != nil && member.Type == memberType && strconv.Itoa(*member.VMID) == memberID {
 				exists = true
@@ -571,4 +576,72 @@ func testAccCheckPoolContainMember(t *testing.T, te *test.Environment, poolName,
 
 		return nil
 	}
+}
+
+func TestAccPoolMembershipNetwork(t *testing.T) {
+	te := test.InitEnvironment(t)
+	poolName := test.SafeResourceName("pool")
+	suffix := fmt.Sprintf("%06d", rand.Intn(1000000))
+	zone, vnet := "pz"+suffix, "pv"+suffix
+	key := fmt.Sprintf("vnet/%s/%s/", zone, vnet)
+
+	base := te.RenderConfig(fmt.Sprintf(`
+		resource "proxmox_virtual_environment_pool" "test" { pool_id = "%s" }
+		resource "proxmox_sdn_applier" "finalizer" {}
+		resource "proxmox_sdn_zone_simple" "test" {
+			id = "%s"
+			nodes = ["{{.NodeName}}"]
+			depends_on = [proxmox_sdn_applier.finalizer]
+		}
+		resource "proxmox_sdn_vnet" "test" {
+			id = "%s"
+			zone = proxmox_sdn_zone_simple.test.id
+			vlan_aware = true
+		}
+		resource "proxmox_sdn_applier" "test" { depends_on = [proxmox_sdn_vnet.test] }
+	`, poolName, zone, vnet))
+	membership := func(name, tag string) string {
+		return fmt.Sprintf(`
+			resource "proxmox_pool_membership" "%s" {
+				pool_id = proxmox_virtual_environment_pool.test.id
+				network_id = "%s%s"
+				depends_on = [proxmox_sdn_applier.test]
+			}
+		`, name, key, tag)
+	}
+
+	one := base + membership("keep", "43")
+	both := one + membership("target", "42")
+	const target = "proxmox_pool_membership.target"
+	check := func(tag string, exists bool) resource.TestCheckFunc {
+		return testAccCheckPoolContainMember(t, te, poolName, key+tag, "network", exists)
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: both,
+				Check: resource.ComposeTestCheckFunc(check("42", true), check("43", true),
+					test.ResourceAttributes(target, map[string]string{
+						"id": poolName + "/network/" + key + "42", "network_id": key + "42", "type": "network",
+					})),
+			},
+			{ResourceName: target, ImportState: true, ImportStateVerify: true},
+			{
+				PreConfig: func() {
+					require.NoError(t, te.PoolsClient().UpdatePool(t.Context(), poolName, &pools.PoolUpdateRequestBody{
+						Delete: new(proxmoxtypes.CustomBool(true)), Network: new(key + "42"),
+					}))
+				},
+				Config: both,
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction(target, plancheck.ResourceActionCreate),
+					plancheck.ExpectResourceAction("proxmox_pool_membership.keep", plancheck.ResourceActionNoop),
+				}},
+				Check: resource.ComposeTestCheckFunc(check("42", true), check("43", true)),
+			},
+			{Config: one, Check: resource.ComposeTestCheckFunc(check("42", false), check("43", true))},
+		},
+	})
 }
