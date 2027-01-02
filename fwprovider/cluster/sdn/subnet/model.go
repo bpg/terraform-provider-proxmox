@@ -7,11 +7,16 @@
 package subnet
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 
+	"github.com/bpg/terraform-provider-proxmox/fwprovider/attribute"
 	customtypes "github.com/bpg/terraform-provider-proxmox/fwprovider/types"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/cluster/sdn/subnets"
 	proxmoxtypes "github.com/bpg/terraform-provider-proxmox/proxmox/types"
@@ -23,7 +28,7 @@ type model struct {
 	CIDR customtypes.IPCIDRValue `tfsdk:"cidr"`
 
 	DhcpDnsServer customtypes.IPAddrValue `tfsdk:"dhcp_dns_server"`
-	DhcpRange     *dhcpRangeModel         `tfsdk:"dhcp_range"`
+	DhcpRange     types.Object            `tfsdk:"dhcp_range"`
 	DnsZonePrefix types.String            `tfsdk:"dns_zone_prefix"`
 	Gateway       customtypes.IPAddrValue `tfsdk:"gateway"`
 	SNAT          types.Bool              `tfsdk:"snat"`
@@ -32,6 +37,13 @@ type model struct {
 type dhcpRangeModel struct {
 	StartAddress customtypes.IPAddrValue `tfsdk:"start_address"`
 	EndAddress   customtypes.IPAddrValue `tfsdk:"end_address"`
+}
+
+func dhcpRangeAttrTypes() map[string]attr.Type {
+	return map[string]attr.Type{
+		"start_address": customtypes.IPAddrType{},
+		"end_address":   customtypes.IPAddrType{},
+	}
 }
 
 func (m *model) fromAPI(subnet *subnets.SubnetData) error {
@@ -49,13 +61,13 @@ func (m *model) fromAPI(subnet *subnets.SubnetData) error {
 	m.DhcpDnsServer = customtypes.NewIPAddrPointerValue(subnet.DHCPDNSServer)
 
 	if len(subnet.DHCPRange) == 0 {
-		m.DhcpRange = nil
+		m.DhcpRange = types.ObjectNull(dhcpRangeAttrTypes())
 	} else {
 		r := subnet.DHCPRange[0]
-		m.DhcpRange = &dhcpRangeModel{
-			StartAddress: customtypes.NewIPAddrPointerValue(&r.StartAddress),
-			EndAddress:   customtypes.NewIPAddrPointerValue(&r.EndAddress),
-		}
+		m.DhcpRange = types.ObjectValueMust(dhcpRangeAttrTypes(), map[string]attr.Value{
+			"start_address": customtypes.NewIPAddrPointerValue(&r.StartAddress),
+			"end_address":   customtypes.NewIPAddrPointerValue(&r.EndAddress),
+		})
 	}
 
 	m.DnsZonePrefix = m.handleDeletedValue(subnet.DNSZonePrefix)
@@ -77,18 +89,22 @@ func (m *model) handleDeletedValue(value *string) types.String {
 	return types.StringValue(*value)
 }
 
-func (m *model) toAPI() *subnets.Subnet {
+func (m *model) toAPI(ctx context.Context, diags *diag.Diagnostics) *subnets.Subnet {
 	subnet := &subnets.Subnet{}
 	subnet.VNet = m.VNet.ValueStringPointer()
 	subnet.ID = m.ID.ValueString()
 
 	subnet.DHCPDNSServer = m.DhcpDnsServer.ValueStringPointer()
 
-	if m.DhcpRange != nil {
+	if attribute.IsDefined(m.DhcpRange) {
+		var dhcpRange dhcpRangeModel
+
+		diags.Append(m.DhcpRange.As(ctx, &dhcpRange, basetypes.ObjectAsOptions{})...)
+
 		subnet.DHCPRange = subnets.DHCPRange{
 			{
-				StartAddress: m.DhcpRange.StartAddress.ValueString(),
-				EndAddress:   m.DhcpRange.EndAddress.ValueString(),
+				StartAddress: dhcpRange.StartAddress.ValueString(),
+				EndAddress:   dhcpRange.EndAddress.ValueString(),
 			},
 		}
 	}
