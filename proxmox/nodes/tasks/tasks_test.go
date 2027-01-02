@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -255,4 +256,32 @@ func TestWaitForTask_FailedTaskWithWarningsDoesNotDuplicateWarnLines(t *testing.
 	assert.True(t, result.HasWarnings(), "result should carry warning lines from the task log")
 	require.Len(t, result.Warnings(), 1)
 	assert.Contains(t, result.Warnings()[0], "disk is nearly full")
+}
+
+// TestWaitForTask_RetriesWhenStatusPollGetsNoResponse verifies that status polls that get no HTTP response
+// do not end the wait.
+func TestWaitForTask_RetriesWhenStatusPollGetsNoResponse(t *testing.T) {
+	t.Parallel()
+
+	var polls atomic.Int32
+
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if polls.Add(1) <= 4*3 {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				panic(err)
+			}
+
+			_ = conn.Close()
+
+			return
+		}
+
+		writeJSON(w, map[string]any{"data": map[string]any{"status": "stopped", "exitstatus": "OK"}})
+	}))
+	defer server.Close()
+
+	result := newTestClient(t, server.URL).WaitForTask(t.Context(), testUPID)
+
+	require.NoError(t, result.Err())
 }
