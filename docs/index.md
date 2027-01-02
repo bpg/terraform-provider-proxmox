@@ -336,7 +336,7 @@ SSH connection is **only** required for these specific operations:
 - Creating, modifying, or deleting VMs and Containers
 - Managing storage, networks, pools, users, or any other resources
 - Importing disks using `import_from` attribute (uses API)
-- Downloading files using `proxmox_virtual_environment_download_file` (uses API)
+- Downloading files using `proxmox_download_file` (uses API)
 
 If you don't need the operations listed above, you can skip the SSH configuration entirely.
 
@@ -581,7 +581,7 @@ Using `proxmox_virtual_environment_file` with `.iso` files or disk images can re
 
 Consider pointing `tmp_dir` to a directory with enough space, especially if the default temporary directory is limited by the system memory (e.g. `tmpfs` mounted on `/tmp`).
 
-A better approach is to use the `proxmox_virtual_environment_download_file` resource to download files directly to the target node without buffering to the local machine.
+A better approach is to use the `proxmox_download_file` resource to download files directly to the target node without buffering to the local machine.
 
 ## Connecting through an authenticating reverse proxy
 

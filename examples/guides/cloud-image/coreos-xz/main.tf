@@ -9,7 +9,7 @@ locals {
   coreos_checksum     = local.coreos_qemu_stable.sha256
 }
 
-resource "proxmox_virtual_environment_download_file" "coreos_image" {
+resource "proxmox_download_file" "coreos_image" {
   content_type = "iso"
   datastore_id = "local"
   node_name    = "pve"
@@ -42,7 +42,7 @@ resource "proxmox_virtual_environment_vm" "coreos_vm" {
   disk {
     datastore_id = "local-lvm"
     # use file_id instead of import_from for decompressed images
-    file_id   = proxmox_virtual_environment_download_file.coreos_image.id
+    file_id   = proxmox_download_file.coreos_image.id
     interface = "virtio0"
     iothread  = true
     discard   = "on"

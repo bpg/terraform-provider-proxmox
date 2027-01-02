@@ -146,7 +146,7 @@ locals {
 }
 
 # Download the cloud image to every node
-resource "proxmox_virtual_environment_download_file" "ubuntu_image" {
+resource "proxmox_download_file" "ubuntu_image" {
   for_each     = local.nodes
   node_name    = each.key
   content_type = "iso"
