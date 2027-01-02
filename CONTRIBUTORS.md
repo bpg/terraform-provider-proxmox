@@ -311,6 +311,9 @@
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/luiscosta18"><img src="https://avatars.githubusercontent.com/u/46764447?v=4&size=100" width="100px" height="100px" alt="Luís Costa"/><br /><sub><b>Luís Costa</b></sub></a><br /><a href="https://github.com/bpg/terraform-provider-proxmox/commits?author=luiscosta18" title="Code">💻</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/earmark-halt"><img src="https://avatars.githubusercontent.com/u/82045246?v=4&size=100" width="100px" height="100px" alt="earmark-halt"/><br /><sub><b>earmark-halt</b></sub></a><br /><a href="https://github.com/bpg/terraform-provider-proxmox/commits?author=earmark-halt" title="Documentation">📖</a></td>
     </tr>
+    <tr>
+      <td align="center" valign="top" width="14.28%"><a href="https://www.widmerwebsites.ch"><img src="https://avatars.githubusercontent.com/u/38478059?v=4&size=100" width="100px" height="100px" alt="Julien Widmer"/><br /><sub><b>Julien Widmer</b></sub></a><br /><a href="https://github.com/bpg/terraform-provider-proxmox/commits?author=TrueJu" title="Documentation">📖</a></td>
+    </tr>
   </tbody>
   <tfoot>
     <tr>
