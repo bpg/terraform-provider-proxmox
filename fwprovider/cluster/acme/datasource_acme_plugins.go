@@ -145,14 +145,12 @@ func (d *acmePluginsDatasource) Read(ctx context.Context, _ datasource.ReadReque
 		resp.Diagnostics.Append(diags...)
 
 		state.Plugins = append(state.Plugins, acmePluginModel{
-			baseACMEPluginModel: baseACMEPluginModel{
-				API:             types.StringValue(plugin.API),
-				Data:            mapValue,
-				Digest:          types.StringValue(plugin.Digest),
-				Plugin:          types.StringValue(plugin.Plugin),
-				ValidationDelay: types.Int64Value(plugin.ValidationDelay),
-			},
-			Type: types.StringValue(plugin.Type),
+			API:             types.StringValue(plugin.API),
+			Data:            mapValue,
+			Digest:          types.StringValue(plugin.Digest),
+			Plugin:          types.StringValue(plugin.Plugin),
+			ValidationDelay: types.Int64Value(plugin.ValidationDelay),
+			Type:            types.StringValue(plugin.Type),
 		})
 	}
 

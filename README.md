@@ -63,7 +63,7 @@ Terraform and OpenTofu version requirements are listed in the [provider document
 
 ## Building and Testing the Provider
 
-Building requires [Go](https://golang.org/doc/install) 1.26. [Docker](https://www.docker.com/products/docker-desktop/) is optional, for running the dev tools.
+Building requires [Go](https://golang.org/doc/install) 1.27. [Docker](https://www.docker.com/products/docker-desktop/) is optional, for running the dev tools.
 
 ```sh
 make build
