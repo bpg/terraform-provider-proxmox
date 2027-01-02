@@ -15,10 +15,12 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"strconv"
 	"testing"
 
 	"github.com/brianvoe/gofakeit/v7"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/stretchr/testify/require"
 
@@ -249,6 +251,110 @@ func TestAccAclToken(t *testing.T) {
 	})
 }
 
+func TestAccAclPropagate(t *testing.T) {
+	te := test.InitEnvironment(t)
+
+	userID := fmt.Sprintf("testacl%s@pve", gofakeit.LetterN(8))
+	te.AddTemplateVars(map[string]any{
+		"UserID": userID,
+	})
+
+	config := func(propagate bool) string {
+		return te.RenderConfig(fmt.Sprintf(`resource "proxmox_acl" "test" {
+			user_id   = "{{.UserID}}"
+			path      = "/vms"
+			role_id   = "PVEAuditor"
+			propagate = %t
+		}`, propagate))
+	}
+
+	check := func(propagate bool) resource.TestCheckFunc {
+		return resource.ComposeTestCheckFunc(
+			test.ResourceAttributes("proxmox_acl.test", map[string]string{
+				"id":        regexp.QuoteMeta("/vms?" + userID + "?PVEAuditor"),
+				"path":      "/vms",
+				"role_id":   "PVEAuditor",
+				"user_id":   userID,
+				"propagate": strconv.FormatBool(propagate),
+			}),
+			testAccCheckACLPropagate(te, "/vms", userID, "PVEAuditor", propagate),
+		)
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		PreCheck: func() {
+			err := te.AccessClient().CreateUser(context.Background(), &access.UserCreateRequestBody{
+				ID:       userID,
+				Password: gofakeit.Password(true, true, true, true, false, 8),
+			})
+			require.NoError(t, err)
+
+			t.Cleanup(func() {
+				err := te.AccessClient().DeleteUser(context.Background(), userID)
+				require.NoError(t, err)
+			})
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: config(false),
+				Check:  check(false),
+			},
+			{
+				ResourceName:      "proxmox_acl.test",
+				ImportState:       true,
+				ImportStateIdFunc: testAccACLImportStateIDFunc(),
+				ImportStateVerify: true,
+			},
+			{
+				Config: config(true),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("proxmox_acl.test", plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: check(true),
+			},
+		},
+	})
+}
+
+func TestAccAclPathNotNormalized(t *testing.T) {
+	te := test.InitEnvironment(t)
+
+	userID := fmt.Sprintf("testacl%s@pve", gofakeit.LetterN(8))
+	te.AddTemplateVars(map[string]any{
+		"UserID": userID,
+	})
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: te.AccProviders,
+		PreCheck: func() {
+			err := te.AccessClient().CreateUser(context.Background(), &access.UserCreateRequestBody{
+				ID:       userID,
+				Password: gofakeit.Password(true, true, true, true, false, 8),
+			})
+			require.NoError(t, err)
+
+			// Deleting the user also removes the ACL the failed create leaves behind.
+			t.Cleanup(func() {
+				err := te.AccessClient().DeleteUser(context.Background(), userID)
+				require.NoError(t, err)
+			})
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: te.RenderConfig(`resource "proxmox_acl" "test" {
+					user_id = "{{.UserID}}"
+					path    = "/vms/"
+					role_id = "PVEAuditor"
+				}`),
+				ExpectError: regexp.MustCompile(`(?s)Unable to Read ACL.*After Creation`),
+			},
+		},
+	})
+}
+
 func TestAccAclExisting(t *testing.T) {
 	te := test.InitEnvironment(t)
 
@@ -369,6 +475,29 @@ func TestAccAclValidators(t *testing.T) {
 			},
 		},
 	})
+}
+
+func testAccCheckACLPropagate(te *test.Environment, path, userID, roleID string, propagate bool) resource.TestCheckFunc {
+	return func(*terraform.State) error {
+		acls, err := te.AccessClient().GetACL(context.Background())
+		if err != nil {
+			return fmt.Errorf("failed to get ACLs: %w", err)
+		}
+
+		for _, acl := range acls {
+			if acl.Path != path || acl.UserOrGroupID != userID || acl.RoleID != roleID {
+				continue
+			}
+
+			if acl.Propagate == nil || bool(*acl.Propagate) != propagate {
+				return fmt.Errorf("expected propagate %t for %s on %s", propagate, userID, path)
+			}
+
+			return nil
+		}
+
+		return fmt.Errorf("no ACL for %s with role %s on %s", userID, roleID, path)
+	}
 }
 
 func testAccACLImportStateIDFunc() resource.ImportStateIdFunc {
