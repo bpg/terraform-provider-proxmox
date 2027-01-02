@@ -4,14 +4,14 @@ title: proxmox_virtual_environment_pool_membership
 parent: Resources
 subcategory: Virtual Environment
 description: |-
-  Manages resource pool memberships for containers, virtual machines and storages
+  Manages resource pool memberships for containers, virtual machines, storage and SDN VNets
 ---
 
 # Resource: proxmox_virtual_environment_pool_membership
 
 ~> **Deprecated:** Use [`proxmox_pool_membership`](pool_membership.md) instead. This resource will be removed in v1.0.
 
-Manages resource pool memberships for containers, virtual machines and storages
+Manages resource pool memberships for containers, virtual machines, storage and SDN VNets
 
 ~> This resource requires the `Pool.Allocate` permission on the pool path (e.g., `/pool/{poolid}`).
 
@@ -48,13 +48,14 @@ resource "proxmox_virtual_environment_pool_membership" "storage_membership" {
 
 ### Optional
 
+- `network_id` (String) SDN network key. Use `vnet/<zone>/<vnet>` for untagged membership, append `/<tag>` for VLAN 1 through 4094, or append `/*` for any VLAN. Apply the VNet first. Both tag suffixes require a VLAN-aware VNet. Specify exactly one of `network_id`, `vm_id` and `storage_id`.
 - `storage_id` (String) Storage id
 - `vm_id` (Number) VM or CT id
 
 ### Read-Only
 
 - `id` (String) The unique identifier of this resource.
-- `type` (String) Resource pool membership type (can be `vm` for VMs and CTs or `storage` for storages)
+- `type` (String) Resource pool membership type (`vm` for VMs and CTs, `storage` for storage, or `network` for SDN VNets)
 
 ## Import
 

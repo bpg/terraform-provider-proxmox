@@ -9,15 +9,18 @@ package pools
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/bpg/terraform-provider-proxmox/fwprovider/attribute"
@@ -44,10 +47,12 @@ func (r *poolMembershipResource) ConfigValidators(_ context.Context) []resource.
 		resourcevalidator.Conflicting(
 			path.MatchRoot("vm_id"),
 			path.MatchRoot("storage_id"),
+			path.MatchRoot("network_id"),
 		),
 		resourcevalidator.AtLeastOneOf(
 			path.MatchRoot("vm_id"),
 			path.MatchRoot("storage_id"),
+			path.MatchRoot("network_id"),
 		),
 	}
 }
@@ -78,12 +83,12 @@ func (r *poolMembershipResource) Configure(_ context.Context, req resource.Confi
 func (r *poolMembershipResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		DeprecationMessage: migration.DeprecationMessage(shortPoolMembershipTypeName),
-		Description:        "Manages resource pool memberships for containers, virtual machines and storages",
+		Description:        "Manages resource pool memberships for containers, virtual machines, storage and SDN VNets",
 		Attributes: map[string]schema.Attribute{
 			"id": attribute.ResourceID(),
 			"type": schema.StringAttribute{
 				Description:         "Resource pool membership type",
-				MarkdownDescription: "Resource pool membership type (can be `vm` for VMs and CTs or `storage` for storages)",
+				MarkdownDescription: "Resource pool membership type (`vm` for VMs and CTs, `storage` for storage, or `network` for SDN VNets)",
 				Computed:            true,
 			},
 			"pool_id": schema.StringAttribute{
@@ -99,6 +104,14 @@ func (r *poolMembershipResource) Schema(_ context.Context, _ resource.SchemaRequ
 				PlanModifiers: []planmodifier.Int64{
 					int64planmodifier.RequiresReplace(),
 				},
+			},
+			"network_id": schema.StringAttribute{
+				MarkdownDescription: "SDN network key. Use `vnet/<zone>/<vnet>` for untagged membership, append `/<tag>` for VLAN 1 through 4094, " +
+					"or append `/*` for any VLAN. Apply the VNet first. Both tag suffixes require a VLAN-aware VNet. " +
+					"Specify exactly one of `network_id`, `vm_id` and `storage_id`.",
+				Optional:      true,
+				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+				Validators:    []validator.String{stringvalidator.RegexMatches(networkKeyPattern, networkKeyFormat)},
 			},
 			"storage_id": schema.StringAttribute{
 				Description: "Storage id",
@@ -139,6 +152,8 @@ func (r *poolMembershipResource) Create(ctx context.Context, req resource.Create
 	}
 
 	switch plan.Type.ValueString() {
+	case MembershipTypeNetwork:
+		body.Network = attribute.StringPtrFromValue(plan.NetworkID)
 	case MembershipTypeStorage:
 		storageList := proxmoxtypes.CustomCommaSeparatedList([]string{plan.StorageID.ValueString()})
 		body.Storage = &storageList
@@ -195,6 +210,10 @@ func (r *poolMembershipResource) Read(ctx context.Context, req resource.ReadRequ
 	exists := false
 
 	switch membershipType {
+	case MembershipTypeNetwork:
+		exists = slices.ContainsFunc(pool.Members, func(member pools.VirtualEnvironmentPoolGetResponseMembers) bool {
+			return member.Type == MembershipTypeNetwork && member.ID == "network/"+state.NetworkID.ValueString()
+		})
 	case MembershipTypeStorage:
 		exists = checkStorageExists(*pool, state.StorageID.ValueString())
 	case MembershipTypeVm:
@@ -250,6 +269,8 @@ func (r *poolMembershipResource) Delete(ctx context.Context, req resource.Delete
 	}
 
 	switch membershipType {
+	case MembershipTypeNetwork:
+		body.Network = attribute.StringPtrFromValue(state.NetworkID)
 	case MembershipTypeStorage:
 		storageList := proxmoxtypes.CustomCommaSeparatedList([]string{state.StorageID.ValueString()})
 		body.Storage = &storageList

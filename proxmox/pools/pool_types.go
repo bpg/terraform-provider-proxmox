@@ -55,6 +55,8 @@ type PoolUpdateRequestBody struct {
 	Delete *types.CustomBool `json:"delete,omitempty" url:"delete,omitempty,int"`
 	// The list of virtual machines to add or delete.
 	VMs *types.CustomCommaSeparatedList `json:"vms,omitempty" url:"vms,omitempty,comma"`
+	// The SDN network key to add or delete.
+	Network *string `json:"network,omitempty" url:"network,omitempty"`
 	// The list of datastores to add or delete.
 	Storage *types.CustomCommaSeparatedList `json:"storage,omitempty" url:"storage,omitempty,comma"`
 	// If this is set to 1, it allows adding guests to the pool even if they are already in another pool (from which
