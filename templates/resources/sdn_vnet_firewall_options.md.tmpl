@@ -1,0 +1,35 @@
+---
+layout: page
+title: {{.Name}}
+parent: Resources
+subcategory: Virtual Environment
+description: |-
+{{ .Description | plainmarkdown | trimspace | prefixlines "  " }}
+---
+
+# {{.Type}}: {{.Name}}
+
+{{ .Description | trimspace }}
+
+~> VNet firewall rules are enforced only on nodes with the nftables firewall backend enabled
+(`proxmox_node_firewall.nftables = true`, tech preview).
+
+Apply the VNet to the active SDN configuration with `proxmox_sdn_applier` before managing its firewall options.
+Each VNet has one set of firewall options. Destroying this resource resets the options to Proxmox VE defaults and preserves the VNet firewall rules.
+
+{{ if .HasExample -}}
+
+## Example Usage
+
+{{ codefile "terraform" .ExampleFile }}
+{{- end }}
+
+{{ .SchemaMarkdown | trimspace }}
+{{- if .HasImport }}
+
+## Import
+
+Import is supported using the following syntax:
+
+{{ codefile "shell" .ImportFile }}
+{{- end }}

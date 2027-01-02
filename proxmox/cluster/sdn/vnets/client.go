@@ -11,6 +11,8 @@ import (
 
 	"github.com/bpg/terraform-provider-proxmox/proxmox/api"
 	"github.com/bpg/terraform-provider-proxmox/proxmox/cluster/sdn/subnets"
+	vnetfirewall "github.com/bpg/terraform-provider-proxmox/proxmox/cluster/sdn/vnets/firewall"
+	"github.com/bpg/terraform-provider-proxmox/proxmox/firewall"
 )
 
 // Client is a client for accessing the Proxmox SDN VNETs API.
@@ -39,4 +41,9 @@ func (c *Client) Subnets() *subnets.Client {
 	return &subnets.Client{
 		Client: c,
 	}
+}
+
+// Firewall returns a client for managing this VNet's firewall.
+func (c *Client) Firewall() vnetfirewall.API {
+	return &vnetfirewall.Client{Client: firewall.Client{Client: c}}
 }
