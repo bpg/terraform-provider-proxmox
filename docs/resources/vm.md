@@ -31,7 +31,7 @@ The attributes are also marked as optional to allow the practitioner to set (or 
 
 ### Optional
 
-- `cdrom` (Attributes Map) The CD-ROM configuration. The key is the interface of the CD-ROM, could be one of `ideN`, `sataN`, `scsiN`, where N is the index of the interface. Note that `q35` machine type only supports `ide0` and `ide2` of IDE interfaces. (see [below for nested schema](#nestedatt--cdrom))
+- `cdrom` (Attributes Map) The CD-ROM configuration. The key is the interface of the CD-ROM, could be one of `ideN`, `sataN`, `scsiN`, where N is the index of the interface. On `q35`, `ide0` through `ide3` work with [qemu-server 8.0.7](https://github.com/proxmox/qemu-server/blob/c86d705295692bcaeb06fed38eb669dcc68d1d8a/debian/changelog#L1-L9) or later. On older versions, use `ide0` or `ide2` to avoid a [VM startup failure](https://github.com/proxmox/qemu-server/commit/b155086bd8c408ca03673e9ae9339c32ef1f99fc). (see [below for nested schema](#nestedatt--cdrom))
 - `cpu` (Attributes) The CPU configuration. (see [below for nested schema](#nestedatt--cpu))
 - `delete_unreferenced_disks_on_destroy` (Boolean) Set to true to delete unreferenced disks on destroy (defaults to `true`).
 - `description` (String) The description of the VM.

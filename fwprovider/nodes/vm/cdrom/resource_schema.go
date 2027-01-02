@@ -24,7 +24,10 @@ func ResourceSchema() schema.Attribute {
 		Description: "The CD-ROM configuration",
 		MarkdownDescription: "The CD-ROM configuration. The key is the interface of the CD-ROM, " +
 			"could be one of `ideN`, `sataN`, `scsiN`, where N is the index of the interface. " +
-			"Note that `q35` machine type only supports `ide0` and `ide2` of IDE interfaces.",
+			"On `q35`, `ide0` through `ide3` work with [qemu-server 8.0.7](https://github.com/proxmox/qemu-server/blob/" +
+			"c86d705295692bcaeb06fed38eb669dcc68d1d8a/debian/changelog#L1-L9) or later. " +
+			"On older versions, use `ide0` or `ide2` to avoid a [VM startup failure](https://github.com/proxmox/qemu-server/commit/" +
+			"b155086bd8c408ca03673e9ae9339c32ef1f99fc).",
 		// Optional only (not Computed) per ADR-004 §Provider Defaults vs PVE Defaults: PVE does
 		// not auto-attach CD-ROM devices to a VM, so the map-level Read value should be null when
 		// the user has no `cdrom` block in HCL.
