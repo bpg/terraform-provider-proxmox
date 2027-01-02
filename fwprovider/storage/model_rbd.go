@@ -35,8 +35,9 @@ func (m *RBDStorageModel) GetStorageType() types.String {
 
 // toCreateAPIRequest converts the Terraform model to a Proxmox API request body.
 func (m *RBDStorageModel) toCreateAPIRequest(ctx context.Context) (any, error) {
-	request := storage.RBDStorageCreateRequest{}
-	request.Type = m.GetStorageType().ValueStringPointer()
+	request := storage.RBDStorageCreateRequest{
+		Type: m.GetStorageType().ValueStringPointer(),
+	}
 
 	if err := m.populateCreateFields(ctx,
 		&request.DataStoreCommonImmutableFields,

@@ -37,8 +37,9 @@ func (m *CIFSStorageModel) GetStorageType() types.String {
 }
 
 func (m *CIFSStorageModel) toCreateAPIRequest(ctx context.Context) (any, error) {
-	request := storage.CIFSStorageCreateRequest{}
-	request.Type = m.GetStorageType().ValueStringPointer()
+	request := storage.CIFSStorageCreateRequest{
+		Type: m.GetStorageType().ValueStringPointer(),
+	}
 
 	if err := m.populateCreateFields(ctx, &request.DataStoreCommonImmutableFields, &request.DataStoreCommonMutableFields); err != nil {
 		return nil, err

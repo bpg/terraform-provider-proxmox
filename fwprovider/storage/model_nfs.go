@@ -33,8 +33,9 @@ func (m *NFSStorageModel) GetStorageType() types.String {
 }
 
 func (m *NFSStorageModel) toCreateAPIRequest(ctx context.Context) (any, error) {
-	request := storage.NFSStorageCreateRequest{}
-	request.Type = m.GetStorageType().ValueStringPointer()
+	request := storage.NFSStorageCreateRequest{
+		Type: m.GetStorageType().ValueStringPointer(),
+	}
 
 	if err := m.populateCreateFields(ctx, &request.DataStoreCommonImmutableFields, &request.DataStoreCommonMutableFields); err != nil {
 		return nil, err

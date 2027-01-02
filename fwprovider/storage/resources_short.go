@@ -33,11 +33,9 @@ type cifsStorageShort struct{ cifsStorageResource }
 // NewCIFSStorageShortResource creates the short-named proxmox_storage_cifs resource.
 func NewCIFSStorageShortResource() resource.Resource {
 	return &cifsStorageShort{
-		cifsStorageResource: cifsStorageResource{
-			storageResource: &storageResource[*CIFSStorageModel, CIFSStorageModel]{
-				storageType:  "cifs",
-				resourceName: "proxmox_storage_cifs",
-			},
+		storageResource: &storageResource[*CIFSStorageModel, CIFSStorageModel]{
+			storageType:  "cifs",
+			resourceName: "proxmox_storage_cifs",
 		},
 	}
 }
@@ -69,11 +67,9 @@ type directoryStorageShort struct{ directoryStorageResource }
 // NewDirectoryStorageShortResource creates the short-named proxmox_storage_directory resource.
 func NewDirectoryStorageShortResource() resource.Resource {
 	return &directoryStorageShort{
-		directoryStorageResource: directoryStorageResource{
-			storageResource: &storageResource[*DirectoryStorageModel, DirectoryStorageModel]{
-				storageType:  "dir",
-				resourceName: "proxmox_storage_directory",
-			},
+		storageResource: &storageResource[*DirectoryStorageModel, DirectoryStorageModel]{
+			storageType:  "dir",
+			resourceName: "proxmox_storage_directory",
 		},
 	}
 }
@@ -105,11 +101,9 @@ type lvmPoolStorageShort struct{ lvmPoolStorageResource }
 // NewLVMPoolStorageShortResource creates the short-named proxmox_storage_lvm resource.
 func NewLVMPoolStorageShortResource() resource.Resource {
 	return &lvmPoolStorageShort{
-		lvmPoolStorageResource: lvmPoolStorageResource{
-			storageResource: &storageResource[*LVMStorageModel, LVMStorageModel]{
-				storageType:  "lvm",
-				resourceName: "proxmox_storage_lvm",
-			},
+		storageResource: &storageResource[*LVMStorageModel, LVMStorageModel]{
+			storageType:  "lvm",
+			resourceName: "proxmox_storage_lvm",
 		},
 	}
 }
@@ -141,11 +135,9 @@ type lvmThinPoolStorageShort struct{ lvmThinPoolStorageResource }
 // NewLVMThinPoolStorageShortResource creates the short-named proxmox_storage_lvmthin resource.
 func NewLVMThinPoolStorageShortResource() resource.Resource {
 	return &lvmThinPoolStorageShort{
-		lvmThinPoolStorageResource: lvmThinPoolStorageResource{
-			storageResource: &storageResource[*LVMThinStorageModel, LVMThinStorageModel]{
-				storageType:  "lvmthin",
-				resourceName: "proxmox_storage_lvmthin",
-			},
+		storageResource: &storageResource[*LVMThinStorageModel, LVMThinStorageModel]{
+			storageType:  "lvmthin",
+			resourceName: "proxmox_storage_lvmthin",
 		},
 	}
 }
@@ -177,11 +169,9 @@ type nfsStorageShort struct{ nfsStorageResource }
 // NewNFSStorageShortResource creates the short-named proxmox_storage_nfs resource.
 func NewNFSStorageShortResource() resource.Resource {
 	return &nfsStorageShort{
-		nfsStorageResource: nfsStorageResource{
-			storageResource: &storageResource[*NFSStorageModel, NFSStorageModel]{
-				storageType:  "nfs",
-				resourceName: "proxmox_storage_nfs",
-			},
+		storageResource: &storageResource[*NFSStorageModel, NFSStorageModel]{
+			storageType:  "nfs",
+			resourceName: "proxmox_storage_nfs",
 		},
 	}
 }
@@ -215,11 +205,9 @@ type pbsStorageShort struct{ pbsStorageResource }
 // NewProxmoxBackupServerStorageShortResource creates the short-named proxmox_storage_pbs resource.
 func NewProxmoxBackupServerStorageShortResource() resource.Resource {
 	return &pbsStorageShort{
-		pbsStorageResource: pbsStorageResource{
-			storageResource: &storageResource[*PBSStorageModel, PBSStorageModel]{
-				storageType:  "pbs",
-				resourceName: "proxmox_storage_pbs",
-			},
+		storageResource: &storageResource[*PBSStorageModel, PBSStorageModel]{
+			storageType:  "pbs",
+			resourceName: "proxmox_storage_pbs",
 		},
 	}
 }
@@ -251,11 +239,9 @@ type zfsPoolStorageShort struct{ zfsPoolStorageResource }
 // NewZFSPoolStorageShortResource creates the short-named proxmox_storage_zfspool resource.
 func NewZFSPoolStorageShortResource() resource.Resource {
 	return &zfsPoolStorageShort{
-		zfsPoolStorageResource: zfsPoolStorageResource{
-			storageResource: &storageResource[*ZFSStorageModel, ZFSStorageModel]{
-				storageType:  "zfspool",
-				resourceName: "proxmox_storage_zfspool",
-			},
+		storageResource: &storageResource[*ZFSStorageModel, ZFSStorageModel]{
+			storageType:  "zfspool",
+			resourceName: "proxmox_storage_zfspool",
 		},
 	}
 }

@@ -30,8 +30,9 @@ func (m *DirectoryStorageModel) GetStorageType() types.String {
 }
 
 func (m *DirectoryStorageModel) toCreateAPIRequest(ctx context.Context) (any, error) {
-	request := storage.DirectoryStorageCreateRequest{}
-	request.Type = m.GetStorageType().ValueStringPointer()
+	request := storage.DirectoryStorageCreateRequest{
+		Type: m.GetStorageType().ValueStringPointer(),
+	}
 
 	if err := m.populateCreateFields(ctx, &request.DataStoreCommonImmutableFields, &request.DataStoreCommonMutableFields); err != nil {
 		return nil, err
