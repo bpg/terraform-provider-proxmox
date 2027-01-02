@@ -2200,6 +2200,15 @@
       "contributions": [
         "code"
       ]
+    },
+    {
+      "login": "earmark-halt",
+      "name": "earmark-halt",
+      "avatar_url": "https://avatars.githubusercontent.com/u/82045246?v=4",
+      "profile": "https://github.com/earmark-halt",
+      "contributions": [
+        "doc"
+      ]
     }
   ],
   "contributorsPerLine": 7,
