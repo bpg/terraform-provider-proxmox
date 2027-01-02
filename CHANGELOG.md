@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.127.1](https://github.com/bpg/terraform-provider-proxmox/compare/v0.127.0...v0.127.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **docs:** clarify q35 ide support by qemu-server version ([#3468](https://github.com/bpg/terraform-provider-proxmox/issues/3468)) ([98195dd](https://github.com/bpg/terraform-provider-proxmox/commit/98195dd80d797bb04db57ca09e2447765b75f786))
+
+
+### Miscellaneous
+
+* bump Go to 1.27.5 and fix HTTPError pointer receiver ([#3509](https://github.com/bpg/terraform-provider-proxmox/issues/3509)) ([bf2c3dc](https://github.com/bpg/terraform-provider-proxmox/commit/bf2c3dc503d346a5e1df0902a39924ae0d5ed760))
+* **ci:** Update golangci/golangci-lint-action action (v9.3.0 → v10.0.0) ([#3502](https://github.com/bpg/terraform-provider-proxmox/issues/3502)) ([098f5fb](https://github.com/bpg/terraform-provider-proxmox/commit/098f5fba9cc185c673335c1f9e642d84c6805af9))
+* **ci:** update googleapis/release-please-action digest (551209b → 27f1e90) ([#3486](https://github.com/bpg/terraform-provider-proxmox/issues/3486)) ([f66cd92](https://github.com/bpg/terraform-provider-proxmox/commit/f66cd92996082d9925ed8d03252f10db7ac0cb25))
+* **ci:** update peter-evans/repository-dispatch digest (28959ce → 3f40440) ([#3516](https://github.com/bpg/terraform-provider-proxmox/issues/3516)) ([d699c49](https://github.com/bpg/terraform-provider-proxmox/commit/d699c498e2e5eca809e6f77ea3f47d22b448f4d8))
+* **deps:** update image golang (69a6673 → 6d027ef) ([#3488](https://github.com/bpg/terraform-provider-proxmox/issues/3488)) ([e757d65](https://github.com/bpg/terraform-provider-proxmox/commit/e757d6558ee6d7e7797dc7278c366b0438e76f18))
+* **deps:** update module github.com/brianvoe/gofakeit/v7 (v7.18.12 → v7.20.11) ([#3487](https://github.com/bpg/terraform-provider-proxmox/issues/3487)) ([0f8eaf0](https://github.com/bpg/terraform-provider-proxmox/commit/0f8eaf0e24da5f58ded7019534b7dba66417ebf1))
+* **docs:** use proxmox_download_file in guides and examples ([#3492](https://github.com/bpg/terraform-provider-proxmox/issues/3492)) ([bdb4a1c](https://github.com/bpg/terraform-provider-proxmox/commit/bdb4a1c86f27425796db022dab4bbec517275cda))
+
 ## [0.127.0](https://github.com/bpg/terraform-provider-proxmox/compare/v0.126.0...v0.127.0) (2026-12-19)
 
 
