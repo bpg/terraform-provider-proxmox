@@ -69,6 +69,12 @@ type Connection struct {
 // NewConnection creates and initializes a Connection instance. The extraHeaders are added to every
 // request sent to the endpoint, e.g. to satisfy an authenticating reverse proxy in front of the API.
 func NewConnection(endpoint string, insecure bool, minTLS string, extraHeaders map[string]string) (*Connection, error) {
+	return NewConnectionWithCA(endpoint, insecure, minTLS, extraHeaders, "")
+}
+
+// NewConnectionWithCA restricts this API connection to a PEM trust bundle.
+// Empty caFile retains the system trust store.
+func NewConnectionWithCA(endpoint string, insecure bool, minTLS string, extraHeaders map[string]string, caFile string) (*Connection, error) {
 	u, err := url.ParseRequestURI(endpoint)
 	if err != nil {
 		return nil, errors.New(
@@ -91,12 +97,18 @@ func NewConnection(endpoint string, insecure bool, minTLS string, extraHeaders m
 		return nil, err
 	}
 
+	roots, err := apiRoots(caFile, insecure)
+	if err != nil {
+		return nil, err
+	}
+
 	var transport http.RoundTripper = &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 		// pveproxy closes a keep-alive connection after 5 s idle. Dropping ours sooner keeps a request from being written
 		// to a connection the server is closing, which fails with a bare EOF that Go does not retry for a PUT or POST.
 		IdleConnTimeout: 3 * time.Second,
 		TLSClientConfig: &tls.Config{
+			RootCAs: roots,
 			// deepcode ignore InsecureTLSConfig: the min TLS version is configurable
 			MinVersion:         version,
 			InsecureSkipVerify: insecure, //nolint:gosec

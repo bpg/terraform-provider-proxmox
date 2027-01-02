@@ -16,6 +16,7 @@ import (
 const (
 	mkProviderEndpoint             = "endpoint"
 	mkProviderAPIHeaders           = "api_headers"
+	mkProviderCAFile               = "ca_file"
 	mkProviderInsecure             = "insecure"
 	mkProviderMinTLS               = "min_tls"
 	mkProviderAuthTicket           = "auth_ticket"
@@ -66,6 +67,11 @@ func createSchema() map[string]*schema.Schema {
 				"Useful when the API is behind an authenticating reverse proxy, e.g. Cloudflare Access. " +
 				"Headers managed by the provider or by the HTTP client, such as `Authorization`, are rejected. " +
 				"Can also be sourced from `PROXMOX_VE_API_HEADERS` as a comma-separated list of `Name=Value` pairs.",
+		},
+		mkProviderCAFile: {
+			Type:        schema.TypeString,
+			Optional:    true,
+			Description: "Path to a PEM file of trusted certificates for this API connection. Replaces system roots.",
 		},
 		mkProviderInsecure: {
 			Type:        schema.TypeBool,

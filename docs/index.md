@@ -634,6 +634,7 @@ All provider arguments can be configured via environment variables. This is the 
 
 | Environment Variable     | Description                                                      |
 | ------------------------ | ---------------------------------------------------------------- |
+| `PROXMOX_VE_CA_FILE`     | Path to a trusted PEM bundle for the API connection             |
 | `PROXMOX_VE_INSECURE`    | Skip TLS verification (`true`/`false`)                           |
 | `PROXMOX_VE_MIN_TLS`     | Minimum TLS version (`1.0`, `1.1`, `1.2`, `1.3`)                 |
 | `PROXMOX_VE_API_HEADERS` | Extra API request headers, as `Name=Value` pairs split by commas |
@@ -659,6 +660,9 @@ All provider arguments can be configured via environment variables. This is the 
 In addition to [generic provider arguments](https://developer.hashicorp.com/terraform/language/providers/configuration#provider-configuration-1) (e.g. `alias` and `version`), the following arguments are supported in the Proxmox `provider` block:
 
 - `endpoint` - (Required) The endpoint for the Proxmox Virtual Environment API (can also be sourced from `PROXMOX_VE_ENDPOINT`). Usually this is `https://<your-cluster-endpoint>:8006/`. **Do not** include `/api2/json` at the end.
+- `ca_file` - (Optional) Path to a PEM file containing only trusted certificates, on the host running the provider (also `PROXMOX_VE_CA_FILE`).
+  For a private CA, use a file from a trusted source. It replaces the system roots for this API connection only. The provider still
+  verifies the server name. The file must be at most 4 MiB. Do not combine with `insecure = true`.
 - `insecure` - (Optional) Whether to skip the TLS verification step (can also be sourced from `PROXMOX_VE_INSECURE`). If omitted, defaults to `false`.
 - `min_tls` - (Optional) The minimum required TLS version for API calls (can also be sourced from `PROXMOX_VE_MIN_TLS`). Supported values: `1.0|1.1|1.2|1.3`. If omitted, defaults to `1.3`.
 - `api_headers` - (Optional) A map of additional HTTP headers to send with every Proxmox VE API request (can also be sourced from `PROXMOX_VE_API_HEADERS`). Intended for an authenticating reverse proxy in front of the API — see [Connecting through an authenticating reverse proxy](#connecting-through-an-authenticating-reverse-proxy). Headers managed by the provider or by its HTTP client (such as `Authorization`, `Cookie`, `CSRFPreventionToken`, `Content-Type` and `Accept-Encoding`) are rejected.
