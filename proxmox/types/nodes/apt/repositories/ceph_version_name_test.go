@@ -33,6 +33,14 @@ func TestParseCephVersionName(t *testing.T) {
 			input:    "squid",
 			expected: CephVersionNameSquid,
 		},
+		"tentacle": {
+			input:    "tentacle",
+			expected: CephVersionNameTentacle,
+		},
+		"umbrella": {
+			input:    "umbrella",
+			expected: CephVersionNameUmbrella,
+		},
 		"invalid": {
 			input:       "invalid",
 			expectError: true,
